@@ -2,7 +2,7 @@
 // db.php - Veritabanı bağlantısı, kimlik doğrulama ve bildirimler
 require_once __DIR__ . '/cekirdek.php';
 
-const SEMA_SURUMU           = 4;    // migrations.php ile birlikte artırılır
+const SEMA_SURUMU           = 5;    // migrations.php ile birlikte artırılır
 const BILDIRIM_YENILEME_SN  = 600;  // Stok değişmese de bildirimler en geç bu aralıkta tazelenir
 
 // 1. KURULUM KONTROLÜ

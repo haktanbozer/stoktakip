@@ -47,3 +47,31 @@ test('işlem geçmişi temizlenince arşivlenir', async ({ admin: p }) => {
     await expect(p.getByText('arşivlendi')).toBeVisible();
     expect(await deger('SELECT COUNT(*) FROM audit_logs')).toBe(1);
 });
+
+test('kategori adı değişince ürün ve cins bağı korunur', async ({ admin: p }) => {
+    const id = await urunEkle({ name: 'Bağlı Ürün' });
+    const kat = await deger("SELECT id FROM categories WHERE name = 'İçecek'");
+    const adla = async ad => { await p.goto('kategoriler.php?duzenle=' + kat); await p.locator('form:has([name=guncelle]) [name=name]').fill(ad); await p.locator('form:has([name=guncelle]) [type=submit]').click(); };
+    await adla('Temizlik');
+    await expect(p.getByText('Bu isimde bir kategori zaten mevcut')).toBeVisible();
+    await adla('İçecek & Su');
+    await expect(p.getByText('İşlem başarıyla kaydedildi')).toBeVisible();
+    expect(await sorgu('SELECT p.category, p.category_id, pt.category AS tip FROM products p JOIN product_types pt ON p.product_type_id = pt.id WHERE p.id = ?', [id]))
+        .toEqual([{ category: 'İçecek & Su', category_id: kat, tip: 'İçecek & Su' }]);
+    await p.goto('urun-duzenle.php?id=' + id);
+    await expect(p.locator('#category')).toHaveValue('İçecek & Su');
+    await expect(p.locator('#sub_category')).toHaveValue('Ayran');
+    await p.goto('kategoriler.php');
+    await p.locator('.sil-kat-formu[data-isim="İçecek & Su"]').evaluate(f => f.submit());
+    await expect(p.getByText('Bu kategori silinemez!')).toBeVisible();
+    await adla('İçecek');
+});
+
+test('aynı alt kategori adı iki kategoride ayrı cins olarak kalır', async ({ ali: p }) => {
+    await p.goto('index.php');
+    const bilgi = k => p.evaluate(k => fetch('ajax.php?islem=get_alt_kategori_bilgi&alt_kategori=Süt&kategori=' + encodeURIComponent(k)).then(r => r.json()), k);
+    const icecek = await bilgi('İçecek'), sut = await bilgi('Süt ve Süt Ürünleri'), yeni = await bilgi('Kahvaltılık');
+    expect(new Set([icecek.id, sut.id, yeni.id]).size).toBe(3);
+    expect((await bilgi('Tanımsız Kategori')).id).not.toBe('');
+    expect(await deger('SELECT category FROM product_types WHERE id = ?', [icecek.id])).toBe('İçecek');
+});

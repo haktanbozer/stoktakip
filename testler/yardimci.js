@@ -25,6 +25,7 @@ async function urunEkle(alanlar = {}) {
     if (u.product_type_id === undefined && u.sub_category) {
         u.product_type_id = await deger('SELECT id FROM product_types WHERE category = ? AND name = ?', [u.category, u.sub_category]);
     }
+    u.category_id ??= await deger('SELECT id FROM categories WHERE name = ?', [u.category]);
     await sorgu('INSERT INTO products SET ?, purchase_date = CURDATE()', [u]);
     return u.id;
 }

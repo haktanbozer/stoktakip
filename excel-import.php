@@ -2,16 +2,12 @@
 // excel-import.php - Excel'den (CSV) Toplu Ürün Yükleme
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
 if (!isset($cspNonce)) { $cspNonce = ''; }
 
-if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-    $stmtSehir = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
-    $stmtSehir->execute([$_SESSION['user_id']]);
-    $sehirler = $stmtSehir->fetchAll();
-} else {
-    $sehirler = $pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
-}
+$sehirler = kullaniciSehirleri($pdo);
 $aktifSehirId = $_SESSION['aktif_sehir_id'] ?? '';
 
 $sonuc = ['basarili' => 0, 'hatali' => 0, 'hatalar' => []];
@@ -38,21 +34,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
     if (empty($cabId)) {
         $sonuc['hatalar'][] = "Lütfen ürünlerin ekleneceği hedef dolabı seçin.";
     } else {
-        // IDOR Koruması: cabinet_id'nin kullanıcının yetkili şehrine ait olduğunu doğrula
-        $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
-        $cabYetkili = true;
-        if (!$isAdmin) {
-            $stmtCabChk = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                JOIN rooms r ON cab.room_id = r.id
-                JOIN locations l ON r.location_id = l.id
-                JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                WHERE cab.id = ?");
-            $stmtCabChk->execute([$_SESSION['user_id'], $cabId]);
-            if ($stmtCabChk->fetchColumn() == 0) {
-                $cabYetkili = false;
-                $sonuc['hatalar'][] = "Bu dolaba yükleme yetkiniz yok.";
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba CSV yükleme: user={$_SESSION['user_id']}, cabinet=$cabId", 'SECURITY');
-            }
+        $cabYetkili = erisilebilirDolapAdi($pdo, $cabId, 'CSV yükleme') !== null;
+        if (!$cabYetkili) {
+            $sonuc['hatalar'][] = "Bu dolaba yükleme yetkiniz yok.";
         }
 
         if ($cabYetkili && (!isset($_FILES['csv_file']) || $_FILES['csv_file']['error'] !== UPLOAD_ERR_OK)) {
@@ -74,9 +58,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                 if (!in_array($mimeType, $allowedMimes)) {
                     $sonuc['hatalar'][] = "Geçersiz dosya türü ({$mimeType}). Sadece CSV dosyası kabul edilir.";
                 } else {
-                    // Mevcut ürün tiplerini al
-                    $mevcutTipler = $pdo->query("SELECT id, name, min_threshold FROM product_types")->fetchAll(PDO::FETCH_ASSOC);
-
                     // Dosyayı aç ve oku
                     if (($handle = fopen($fileTmp, "r")) !== FALSE) {
                         // İlk satırı (başlıkları) atla
@@ -90,16 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                         // Sütun formatı algılama: Yeni formatta 10+ sütun vardır (Ürün Tipi 2. sütundadır)
                         $isNewFormat = count($header) >= 10;
 
-                        // Hazır sorgular döngü dışında; tek transaction ile hem hızlı hem yarım kalmayan yükleme
-                        $stmtTip = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
-                        $stmtUrun = $pdo->prepare("INSERT INTO products
-                            (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
-                             cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-                        $tipIndeksi = [];
-                        foreach ($mevcutTipler as $mt) {
-                            $tipIndeksi += [mb_strtolower($mt['name'], 'UTF-8') => $mt];
-                        }
+                        // Tek transaction ile hem hızlı hem yarım kalmayan yükleme
+                        $tipler = []; // Aynı cins için sorgu bir kez yapılır
                         $pdo->beginTransaction();
 
                         $satirNo = 1;
@@ -145,25 +118,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                                 continue;
                             }
 
-                            // Ürün tipi eşleştirme / otomatik oluşturma
-                            $pTypeId = null;
-                            if (!empty($pType)) {
-                                $tipAnahtari = mb_strtolower($pType, 'UTF-8');
-                                if (isset($tipIndeksi[$tipAnahtari])) {
-                                    $pTypeId = $tipIndeksi[$tipAnahtari]['id'];
-                                    $minQty  = (float)$tipIndeksi[$tipAnahtari]['min_threshold'];
-                                } else {
-                                    $pTypeId = 'pt_' . uniqid();
-                                    $stmtTip->execute([$pTypeId, $pType, $kategori, $altKat, $birim, $minQty]);
-                                    $tipIndeksi[$tipAnahtari] = ['id' => $pTypeId, 'name' => $pType, 'min_threshold' => $minQty];
-                                }
-                            }
-
                             try {
-                                $id = uniqid('prod_');
-                                $stmtUrun->execute([
-                                    $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: ($altKat ?: null), $pTypeId, $kategori, $altKat, $miktar, $minQty, $birim,
-                                    $cabId, date('Y-m-d'), $skt, $_SESSION['user_id']
+                                // Cins: önce kendi kategorisinde, sonra herhangi bir kategoride aranır; yoksa oluşturulur
+                                $tip = null;
+                                if ($pType !== '') {
+                                    $anahtar = mb_strtolower($kategori . '|' . $pType, 'UTF-8');
+                                    $tip = $tipler[$anahtar] = $tipler[$anahtar]
+                                        ?? urunTipiBul($pdo, $kategori, $pType)
+                                        ?? urunTipiAdlaBul($pdo, $pType)
+                                        ?? urunTipiOlustur($pdo, $pType, $kategori, $altKat, $birim, $minQty);
+                                }
+                                urunOlustur($pdo, [
+                                    'name' => $ad, 'barcode' => $barkod ?: null, 'brand' => $marka ?: null,
+                                    'product_type' => $pType ?: ($altKat ?: null), 'product_type_id' => $tip['id'] ?? null,
+                                    'category' => $kategori, 'sub_category' => $altKat,
+                                    'quantity' => $miktar, 'min_quantity' => $tip['min_threshold'] ?? $minQty, 'unit' => $birim,
+                                    'cabinet_id' => $cabId, 'purchase_date' => date('Y-m-d'), 'expiry_date' => $skt,
                                 ]);
                                 $sonuc['basarili']++;
                             } catch (PDOException $e) {

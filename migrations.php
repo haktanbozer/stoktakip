@@ -169,6 +169,19 @@ function migrasyonlariCalistir(PDO $pdo) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
             $pdo->exec("UPDATE app_meta SET deger = '4' WHERE anahtar = 'sema_surumu'");
         }
+
+        if ($surum < 5) {
+            // Kategori bağı ad yerine kimlikle kurulur; ad değişince kayıtlar kopmaz
+            foreach (['products', 'product_types'] as $tablo) {
+                if (!kolonVarMi($pdo, $tablo, 'category_id')) {
+                    $pdo->exec("ALTER TABLE `$tablo` ADD COLUMN `category_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `category`");
+                    migrasyonDene($pdo, "ALTER TABLE `$tablo` ADD CONSTRAINT `fk_{$tablo}_kategori` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE SET NULL");
+                }
+            }
+            require_once __DIR__ . '/uygulama/urun.php';
+            kategorileriBagla($pdo);
+            $pdo->exec("UPDATE app_meta SET deger = '5' WHERE anahtar = 'sema_surumu'");
+        }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
     }

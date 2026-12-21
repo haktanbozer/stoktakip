@@ -1,6 +1,7 @@
 <?php
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/urun.php';
 
 // Güvenlik & Yetki Kontrolü (Loglu)
 if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'ADMIN') {
@@ -57,6 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt =$pdo->prepare("INSERT INTO categories (id, name, sub_categories) VALUES (?, ?, ?)");
                 try {
                     $stmt->execute([$id,$isim, '']);
+                    kategorileriBagla($pdo); // Bu adla önceden girilmiş kayıtlar varsa bağla
                     if (function_exists('auditLog')) auditLog('EKLEME', "Yeni kategori eklendi: $isim");
                     $mesaj = "Ana kategori oluşturuldu: $isim";
                     $mesajTuru = 'success';
@@ -110,7 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $subCatsString = implode(',',$doluOlanlar);
         }
 
-        try {
+        $ayniAd = $pdo->prepare("SELECT COUNT(*) FROM categories WHERE name = ? AND id != ?");
+        $ayniAd->execute([$yeniIsim, $id]);
+
+        if ($yeniIsim === '' || $ayniAd->fetchColumn() > 0) {
+            $mesaj = $yeniIsim === '' ? "Kategori adı boş bırakılamaz." : "Bu isimde bir kategori zaten mevcut.";
+            $mesajTuru = 'error';
+        } else try {
             $pdo->beginTransaction();
 
             $stmtOld =$pdo->prepare("SELECT name FROM categories WHERE id = ?");
@@ -120,12 +128,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt =$pdo->prepare("UPDATE categories SET name = ?, sub_categories = ? WHERE id = ?");
             $stmt->execute([$yeniIsim, $subCatsString,$id]);
 
-            if ($eskiIsim && $eskiIsim !==$yeniIsim) {
-                $stmtProd =$pdo->prepare("UPDATE products SET category = ? WHERE category = ?");
-                $stmtProd->execute([$yeniIsim,$eskiIsim]);
-
-                $stmtPT =$pdo->prepare("UPDATE product_types SET category = ? WHERE category = ?");
-                $stmtPT->execute([$yeniIsim,$eskiIsim]);
+            // Kayıtlar kimlikle bağlıdır; burada yalnızca adın kopyası güncellenir
+            if ($eskiIsim && $eskiIsim !== $yeniIsim) {
+                foreach (['products', 'product_types'] as $tablo) {
+                    $pdo->prepare("UPDATE $tablo SET category = ? WHERE category_id = ?")->execute([$yeniIsim, $id]);
+                }
             }
 
             $pdo->commit();
@@ -151,8 +158,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $katAdi =$stmtKat->fetchColumn();
 
         if ($katAdi) {
-            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category = ?");
-            $stmtSay->execute([$katAdi]);
+            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category_id = ?");
+            $stmtSay->execute([$silId]);
             $urunSayisi =$stmtSay->fetchColumn();
 
             if ($urunSayisi > 0) {$mesaj = "Bu kategori silinemez! İçinde kayıtlı {$urunSayisi} adet ürün bulunmaktadır. Önce ürünleri başka kategoriye taşıyın.";
@@ -185,9 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $mesaj = "Bu ürün tipi zaten kayıtlı.";
                 $mesajTuru = 'warning';
             } else {
-                $id = 'pt_' . uniqid();
-                $ins = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
-                $ins->execute([$id, $tipAdi, $katAdi, $altKatAdi, $varsayBirim, $esik]);
+                urunTipiOlustur($pdo, $tipAdi, $katAdi, $altKatAdi, $varsayBirim, $esik);
                 if (function_exists('auditLog')) auditLog('EKLEME', "Yeni ürün tipi eklendi: $tipAdi ($katAdi > $altKatAdi, Eşik: $esik $varsayBirim)");
                 $mesaj = "Ürün tipi başarıyla eklendi: $tipAdi";
                 $mesajTuru = 'success';
@@ -271,7 +276,7 @@ if (isset($_GET['basarili'])) {$mesaj = "İşlem başarıyla kaydedildi.";
 
 $sql = "SELECT c.*, COUNT(p.id) as urun_sayisi 
         FROM categories c 
-        LEFT JOIN products p ON p.category = c.name 
+        LEFT JOIN products p ON p.category_id = c.id 
         GROUP BY c.id 
         ORDER BY c.name ASC";
 $kategoriler = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);

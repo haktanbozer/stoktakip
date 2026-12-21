@@ -1,6 +1,8 @@
 <?php
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
 if (!isset($_GET['id'])) { header("Location: envanter.php"); exit; }
 $id = $_GET['id']; $error = '';
@@ -35,12 +37,8 @@ if (isset($_SESSION['aktif_sehir_id'])) {
     $stmt =$pdo->prepare("SELECT * FROM cities WHERE id = ? ORDER BY name ASC");
     $stmt->execute([$_SESSION['aktif_sehir_id']]);
     $sehirler =$stmt->fetchAll();
-} elseif (($_SESSION['role'] ?? '') !== 'ADMIN') {
-    $stmt = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
-    $stmt->execute([$_SESSION['user_id']]);
-    $sehirler = $stmt->fetchAll();
 } else {
-    $sehirler =$pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
+    $sehirler = kullaniciSehirleri($pdo);
 }
 
 $kategoriler =$pdo->query("SELECT * FROM categories ORDER BY name ASC")->fetchAll();
@@ -83,82 +81,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfKontrol($_POST['csrf_token'] ?? '');
     
     try {
-        $newCabId = $_POST['cabinet_id'] ?? '';
-        if (empty($newCabId)) {
+        $yeni = urunFormundanOku($pdo, $_POST);
+        if ($yeni['cabinet_id'] === '') {
             throw new Exception("Lütfen geçerli bir dolap seçin.");
         }
-
-        // IDOR Koruması: Hedef dolabın kullanıcının yetkili şehrine ait olduğunu doğrula
-        if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-            $stmtCabCheck = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                JOIN rooms r ON cab.room_id = r.id
-                JOIN locations l ON r.location_id = l.id
-                JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                WHERE cab.id = ?");
-            $stmtCabCheck->execute([$_SESSION['user_id'], $newCabId]);
-            if ($stmtCabCheck->fetchColumn() == 0) {
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba ürün taşıma: user={$_SESSION['user_id']}, cabinet=$newCabId", 'SECURITY');
-                throw new Exception("Bu dolaba ürün taşıma yetkiniz bulunmamaktadır.");
-            }
+        if ($yeni['name'] === '' || $yeni['category'] === '') {
+            throw new Exception("Ürün adı ve kategori zorunludur.");
+        }
+        if (erisilebilirDolapAdi($pdo, $yeni['cabinet_id'], 'ürün taşıma') === null) {
+            throw new Exception("Bu dolaba ürün taşıma yetkiniz bulunmamaktadır.");
         }
 
-        $expiryDate = (!empty($_POST['expiry_date'])) ? $_POST['expiry_date'] : null;
-        $barcode    = !empty($_POST['barcode']) ? trim($_POST['barcode']) : null;
-        $subCat     = !empty($_POST['sub_category']) ? trim($_POST['sub_category']) : '';
-        $productType   = $subCat;
-        $productTypeId = !empty($_POST['product_type_id']) ? trim($_POST['product_type_id']) : null;
-        $minQty     = isset($_POST['min_quantity']) ? (float)$_POST['min_quantity'] : 1.00;
-        $isOpened   = isset($_POST['is_opened']) ? 1 : 0;
-        $openedAt   = ($isOpened && !empty($_POST['opened_at'])) ? $_POST['opened_at'] : ($isOpened ? date('Y-m-d') : null);
-
-        // Alt kategoriye ait kritik eşiği al
-        if (!empty($subCat)) {
-            $stmtTip = $pdo->prepare("SELECT id, min_threshold FROM product_types WHERE category = ? AND (name = ? OR sub_category = ?) LIMIT 1");
-            $stmtTip->execute([$_POST['category'] ?? '', $subCat, $subCat]);
-            $tipRow = $stmtTip->fetch();
-            if (!$tipRow) {
-                // Kategori adı varyasyonu durumunda doğrudan alt kategori adıyla dene
-                $stmtTipFallback = $pdo->prepare("SELECT id, min_threshold FROM product_types WHERE (name = ? OR sub_category = ?) LIMIT 1");
-                $stmtTipFallback->execute([$subCat, $subCat]);
-                $tipRow = $stmtTipFallback->fetch();
-            }
-            if ($tipRow) { 
-                $productTypeId = $tipRow['id'];
-                $minQty = (float)$tipRow['min_threshold']; 
-            }
-        }
-
-        $sql = "UPDATE products SET 
-                    name = ?, 
-                    barcode = ?,
-                    brand = ?, 
-                    product_type = ?,
-                    product_type_id = ?,
-                    category = ?, 
-                    sub_category = ?, 
-                    quantity = ?, 
-                    min_quantity = ?,
-                    unit = ?, 
-                    cabinet_id = ?, 
-                    shelf_location = ?, 
-                    purchase_date = ?, 
-                    expiry_date = ?,
-                    is_opened = ?,
-                    opened_at = ?
-                WHERE id = ?";
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute([
-            $_POST['name'], $barcode,
-            $_POST['brand'] ?? null, 
-            $productType, $productTypeId,
-            $_POST['category'], 
-            $_POST['sub_category'] ?? '', $_POST['quantity'], 
-            $minQty, birimDogrula($_POST['unit'] ?? ''), 
-            $newCabId, $_POST['shelf_location'] ?? null, 
-            $_POST['purchase_date'], 
-            $expiryDate, $isOpened,
-            $openedAt, $id
-        ]);
+        urunGuncelle($pdo, $id, $yeni);
 
         if (function_exists('auditLog')) {
             auditLog('GÜNCELLEME', "{$urun['name']} ürün bilgileri güncellendi. (ID: $id)");

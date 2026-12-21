@@ -2,6 +2,8 @@
 // toplu-ekle.php - Marketten Dönünce Hızlı Toplu Ürün Ekleme (Modernize Edilmiş)
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
 if (!isset($cspNonce)) { $cspNonce = ''; }
 
@@ -16,14 +18,7 @@ if (!function_exists('turkceSirala')) {
     }
 }
 
-if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-    $stmtSehir = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
-    $stmtSehir->execute([$_SESSION['user_id']]);
-    $sehirler = $stmtSehir->fetchAll();
-} else {
-    $sehirler = $pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
-}
-
+$sehirler = kullaniciSehirleri($pdo);
 $kategoriler = $pdo->query("SELECT * FROM categories ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
 $aktifSehirId = $_SESSION['aktif_sehir_id'] ?? '';
 
@@ -75,14 +70,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
     $varsayilanDolap = $_POST['g_cab'] ?? '';
 
     $count = count($urunler);
-    $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
 
-    // Hazır sorgular döngü dışında, tüm satırlar tek transaction içinde
-    $stmtUrun = $pdo->prepare("INSERT INTO products
-        (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
-         cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-    $dolapYetkileri = []; // Aynı dolap için yetki sorgusu bir kez yapılır
+    // Tüm satırlar tek transaction içinde
     $pdo->beginTransaction();
 
     for ($i = 0; $i < $count; $i++) {
@@ -92,7 +81,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
         $cabId   = !empty($cabinet_ids[$i]) ? $cabinet_ids[$i] : $varsayilanDolap;
         $kat     = trim($kategoris[$i] ?? 'Gıda');
         $altKat  = trim($alt_kategoris[$i] ?? '');
-        $pType   = $altKat; // Cins = Alt Kategori
         $miktar  = (float)($miktarlar[$i] ?? 1);
         if ($miktar <= 0) $miktar = 1.0;
         $birim   = birimDogrula($birimler[$i] ?? 'Adet');
@@ -104,63 +92,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
         $marka   = trim($markalar[$i] ?? '');
         $barkod  = trim($barkodlar[$i] ?? '');
 
-        // Ürün tipi eşleştirmesi / otomatik oluşturma
-        $pTypeId = null;
-        $minQty  = 1.0;
-
-        if (!empty($altKat)) {
-            if (isset($tipHaritasi[$altKat])) {
-                $pTypeId = $tipHaritasi[$altKat]['id'];
-                $minQty  = $tipHaritasi[$altKat]['min_threshold'];
-            } else {
-                // Veritabanında ara
-                $stmtTip = $pdo->prepare("SELECT id, min_threshold, default_unit FROM product_types WHERE (name = ? OR sub_category = ?) LIMIT 1");
-                $stmtTip->execute([$altKat, $altKat]);
-                $tipRow = $stmtTip->fetch();
-
-                if ($tipRow) {
-                    $pTypeId = $tipRow['id'];
-                    $minQty  = (float)$tipRow['min_threshold'];
-                } else {
-                    $pTypeId = 'pt_' . uniqid();
-                    $stmtInsTip = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
-                    $stmtInsTip->execute([$pTypeId, $altKat, $kat, $altKat, $birim, 1.00]);
-                    $minQty  = 1.00;
-                    $tipHaritasi[$altKat] = ['id' => $pTypeId, 'category' => $kat, 'default_unit' => $birim, 'min_threshold' => 1.00];
-                }
-            }
-        }
-
         if (empty($cabId)) {
             $sonuc['hatali']++;
             $sonuc['hatalar'][] = "$ad — Dolap seçilmedi.";
             continue;
         }
 
-        // IDOR Koruması: cabinet_id'nin kullanıcının yetkili şehrine ait olduğunu doğrula
-        if (!$isAdmin) {
-            if (!isset($dolapYetkileri[$cabId])) {
-                $stmtCabCheck = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                    JOIN rooms r ON cab.room_id = r.id
-                    JOIN locations l ON r.location_id = l.id
-                    JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                    WHERE cab.id = ?");
-                $stmtCabCheck->execute([$_SESSION['user_id'], $cabId]);
-                $dolapYetkileri[$cabId] = $stmtCabCheck->fetchColumn() > 0;
-            }
-            if (!$dolapYetkileri[$cabId]) {
-                $sonuc['hatali']++;
-                $sonuc['hatalar'][] = "$ad — Bu dolaba ekleme yetkiniz yok.";
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba ürün ekleme: user={$_SESSION['user_id']}, cabinet=$cabId", 'SECURITY');
-                continue;
-            }
+        if (erisilebilirDolapAdi($pdo, $cabId, 'toplu ekleme') === null) {
+            $sonuc['hatali']++;
+            $sonuc['hatalar'][] = "$ad — Bu dolaba ekleme yetkiniz yok.";
+            continue;
         }
 
         try {
-            $id = uniqid('prod_');
-            $stmtUrun->execute([
-                $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: null, $pTypeId, $kat, $altKat, $miktar, $minQty, $birim,
-                $cabId, $genel_alim, $skt, $_SESSION['user_id']
+            $tip = urunTipiGetir($pdo, $kat, $altKat, $birim); // Cins = Alt Kategori
+            urunOlustur($pdo, [
+                'name' => $ad, 'barcode' => $barkod ?: null, 'brand' => $marka ?: null,
+                'product_type' => $altKat ?: null, 'product_type_id' => $tip['id'] ?? null,
+                'category' => $kat, 'sub_category' => $altKat,
+                'quantity' => $miktar, 'min_quantity' => $tip['min_threshold'] ?? 1, 'unit' => $birim,
+                'cabinet_id' => $cabId, 'purchase_date' => $genel_alim, 'expiry_date' => $skt,
             ]);
 
             auditLog('EKLEME', "$ad ($miktar $birim) toplu ekleme ile sisteme eklendi.");

@@ -3,6 +3,8 @@
 require 'db.php';
 
 girisKontrol();
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
 // Bundan sonra oturuma yazılmaz; kilidi bırakarak paralel AJAX isteklerinin birbirini beklemesini önle
 session_write_close();
@@ -64,25 +66,6 @@ try {
         $stmt->execute($params);
         $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // Fallback: Kategori adı & veya ve/ile değişmişse varyasyonu da dene
-        if (empty($results) && $kategori !== '') {
-            $varKat = '';
-            if (strpos($kategori, '&') !== false) {
-                $varKat = str_replace('&', 've', $kategori);
-            } elseif (strpos($kategori, 've') !== false) {
-                $varKat = str_replace('ve', '&', $kategori);
-            }
-            if ($varKat !== '') {
-                $sqlVar = "SELECT id, name, default_unit, min_threshold FROM product_types WHERE category = ?";
-                $paramsVar = [$varKat];
-                if ($altKategori !== '') { $sqlVar .= " AND sub_category = ?"; $paramsVar[] = $altKategori; }
-                $sqlVar .= " ORDER BY name ASC";
-                $stmtVar = $pdo->prepare($sqlVar);
-                $stmtVar->execute($paramsVar);
-                $results = $stmtVar->fetchAll(PDO::FETCH_ASSOC);
-            }
-        }
-
         echo json_encode($results);
         exit;
     }
@@ -109,12 +92,7 @@ try {
         if ($mevcut) {
             echo json_encode(['ok' => true, 'yeni' => false, 'tip' => $mevcut]);
         } else {
-            $id = 'pt_' . uniqid();
-            $stmtIns = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
-            $stmtIns->execute([$id, $name, $category, $subCategory, $unit, $threshold]);
-            echo json_encode(['ok' => true, 'yeni' => true, 'tip' => [
-                'id' => $id, 'name' => $name, 'default_unit' => $unit, 'min_threshold' => $threshold
-            ]]);
+            echo json_encode(['ok' => true, 'yeni' => true, 'tip' => urunTipiOlustur($pdo, $name, $category, $subCategory, $unit, $threshold)]);
         }
         exit;
     }
@@ -125,48 +103,8 @@ try {
         $altKategori = trim($_GET['alt_kategori'] ?? '');
 
         if (!empty($kategori) && !empty($altKategori)) {
-            $stmt = $pdo->prepare("SELECT id, name, default_unit, min_threshold FROM product_types WHERE category = ? AND (name = ? OR sub_category = ?) LIMIT 1");
-            $stmt->execute([$kategori, $altKategori, $altKategori]);
-            $tip = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$tip) {
-                // Fallback: Kategori adı değişmiş olabilir, önce doğrudan alt kategori adıyla ara
-                $stmtFallback = $pdo->prepare("SELECT id, name, default_unit, min_threshold FROM product_types WHERE (name = ? OR sub_category = ?) LIMIT 1");
-                $stmtFallback->execute([$altKategori, $altKategori]);
-                $tip = $stmtFallback->fetch(PDO::FETCH_ASSOC);
-
-                // Ürün tipi tablosuna yalnızca gerçekten tanımlı bir kategori yazılabilir
-                $stmtKat = $pdo->prepare("SELECT 1 FROM categories WHERE name = ? LIMIT 1");
-                $stmtKat->execute([$kategori]);
-                $kategoriTanimli = (bool)$stmtKat->fetchColumn();
-
-                if ($tip && !$kategoriTanimli) {
-                    // Olduğu gibi döndür
-                } elseif (!$tip && !$kategoriTanimli) {
-                    $tip = ['id' => '', 'name' => $altKategori, 'default_unit' => 'Adet', 'min_threshold' => 1.00];
-                } elseif ($tip) {
-                    // Mevcut ürün tipinin kategorisini güncel kategoriye senkronize et
-                    try {
-                        $pdo->prepare("UPDATE product_types SET category = ? WHERE id = ?")->execute([$kategori, $tip['id']]);
-                    } catch (Exception $e) { /* sessiz geç */ }
-                } else {
-                    $id = 'pt_' . uniqid();
-                    $birim = 'Adet';
-                    if (preg_match('/(Makarna|Bisküvi|Cips|Çikolata|Gofret|Kraker|Tablet|Mendil|Bez|Poşet|Streç|Folyo|Kağıt|Pil|Bant|Yufka|Lavaş)/iu', $altKategori)) $birim = 'Paket';
-                    elseif (preg_match('/(Et|Kıyma|Kuşbaşı|Biftek|Tavuk|Hindi|Somon|Levrek|Çipura|Kalamar|Karides|Sucuk|Sosis|Salam|Pastırma|Kavurma|Füme|Peynir|Kaşar|Pirinç|Bulgur|Mercimek|Nohut|Fasulye|Un|Şeker|Tuz|Patates|Soğan|Meyve|Sebze)/iu', $altKategori)) $birim = 'Kg';
-                    elseif (preg_match('/(Damacana|Teneke Yağ|Ayçiçek Yağı|Zeytinyağı|Mısır Özü Yağı)/iu', $altKategori)) $birim = 'Litre';
-
-                    $ins = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?, ?, ?, ?, ?, 1.00)");
-                    $ins->execute([$id, $altKategori, $kategori, $altKategori, $birim]);
-                    $tip = [
-                        'id' => $id,
-                        'name' => $altKategori,
-                        'default_unit' => $birim,
-                        'min_threshold' => 1.00
-                    ];
-                }
-            }
-
+            $tip = urunTipiGetir($pdo, $kategori, $altKategori)
+                ?? ['id' => '', 'name' => $altKategori, 'default_unit' => 'Adet', 'min_threshold' => 1.00];
             echo json_encode($tip);
             exit;
         }
@@ -487,21 +425,8 @@ try {
             }
             
             // IDOR: Hedef dolabın kullanıcıya ait olduğunu doğrula
-            if ($isAdmin) {
-                $stmt_cab = $pdo->prepare("SELECT name FROM cabinets WHERE id = ?");
-                $stmt_cab->execute([$new_cab_id]);
-            } else {
-                $stmt_cab = $pdo->prepare("SELECT cab.name FROM cabinets cab
-                    JOIN rooms r ON cab.room_id = r.id
-                    JOIN locations l ON r.location_id = l.id
-                    JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                    WHERE cab.id = ?");
-                $stmt_cab->execute([$_SESSION['user_id'], $new_cab_id]);
-            }
-            $new_cab_name = $stmt_cab->fetchColumn();
-
-            if (!$new_cab_name) {
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba transfer: user={$_SESSION['user_id']}, cabinet=$new_cab_id", 'SECURITY');
+            $new_cab_name = erisilebilirDolapAdi($pdo, $new_cab_id, 'transfer');
+            if ($new_cab_name === null) {
                 throw new Exception('Hedef dolap bulunamadı veya bu dolaba transfer için yetkiniz yok.');
             }
 
@@ -536,36 +461,11 @@ try {
                 $update_dest = $pdo->prepare("UPDATE products SET quantity = quantity + ? WHERE id = ?");
                 $update_dest->execute([$amount, $existingProduct['id']]);
             } else {
-                $insertSql = "INSERT INTO products (
-                        id, cabinet_id, shelf_location, 
-                        name, barcode, brand, product_type, product_type_id, 
-                        category, sub_category, quantity, min_quantity, unit, 
-                        purchase_date, expiry_date, is_opened, opened_at, added_by_user_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-                
-                $stmtIns = $pdo->prepare($insertSql);
-                $newId = uniqid('prod_');
-
-                $stmtIns->execute([
-                    $newId,
-                    $new_cab_id,
-                    $target_shelf,
-                    $urun['name'],
-                    $urun['barcode'] ?? null,
-                    $urun['brand'],
-                    $urun['product_type'] ?? null,
-                    $urun['product_type_id'] ?? null,
-                    $urun['category'],
-                    $urun['sub_category'],
-                    $amount,
-                    $urun['min_quantity'] ?? 1.00,
-                    $urun['unit'],
-                    $urun['purchase_date'],
-                    $urun['expiry_date'],
-                    $urun['is_opened'] ?? 0,
-                    $urun['opened_at'] ?? null,
-                    $urun['added_by_user_id']
-                ]);
+                // Aynı ürünün yeni dolaptaki kaydı
+                urunOlustur($pdo, array_merge(
+                    array_diff_key($urun, ['id' => 1, 'created_at' => 1]),
+                    ['cabinet_id' => $new_cab_id, 'shelf_location' => $target_shelf, 'quantity' => $amount]
+                ));
             }
 
             if (function_exists('auditLog')) {

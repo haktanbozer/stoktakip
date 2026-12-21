@@ -2,16 +2,10 @@
 require 'db.php';
 girisKontrol();
 
-// Güvenlik: CSP Nonce Kontrolü
-if (!isset($cspNonce)) {$cspNonce = ''; }
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
-if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-    $stmtSehir = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
-    $stmtSehir->execute([$_SESSION['user_id']]);
-    $sehirler = $stmtSehir->fetchAll();
-} else {
-    $sehirler = $pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
-}
+$sehirler = kullaniciSehirleri($pdo);
 $kategoriler =$pdo->query("SELECT * FROM categories ORDER BY name ASC")->fetchAll();
 $aktifSehirId = $_POST['city_id'] ?? ($_SESSION['aktif_sehir_id'] ?? '');
 
@@ -19,84 +13,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfKontrol($_POST['csrf_token'] ?? '');
     
     try {
-        $cabId      = $_POST['cabinet_id'] ?? '';
-        if (empty($cabId)) {
+        $urun = urunFormundanOku($pdo, $_POST);
+        if ($urun['cabinet_id'] === '') {
             throw new Exception("Lütfen geçerli bir dolap seçin.");
         }
-
-        // IDOR Koruması: Dolabın kullanıcının yetkili şehrine ait olduğunu doğrula
-        if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-            $stmtCabCheck = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                JOIN rooms r ON cab.room_id = r.id
-                JOIN locations l ON r.location_id = l.id
-                JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                WHERE cab.id = ?");
-            $stmtCabCheck->execute([$_SESSION['user_id'], $cabId]);
-            if ($stmtCabCheck->fetchColumn() == 0) {
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba ürün ekleme: user={$_SESSION['user_id']}, cabinet=$cabId", 'SECURITY');
-                throw new Exception("Bu dolaba ürün ekleme yetkiniz bulunmamaktadır.");
-            }
+        if ($urun['name'] === '' || $urun['category'] === '') {
+            throw new Exception("Ürün adı ve kategori zorunludur.");
+        }
+        $dolapAdi = erisilebilirDolapAdi($pdo, $urun['cabinet_id'], 'ürün ekleme');
+        if ($dolapAdi === null) {
+            throw new Exception("Bu dolaba ürün ekleme yetkiniz bulunmamaktadır.");
         }
 
-        $id         = uniqid('prod_');
-        $expiryDate = (!empty($_POST['expiry_date'])) ? $_POST['expiry_date'] : null;
-        $barcode    = !empty($_POST['barcode']) ? trim($_POST['barcode']) : null;
-        $subCat     = !empty($_POST['sub_category']) ? trim($_POST['sub_category']) : '';
-        $productType   = $subCat; // Ürün tipi doğrudan alt kategori
-        $productTypeId = !empty($_POST['product_type_id']) ? trim($_POST['product_type_id']) : null;
-        $minQty     = isset($_POST['min_quantity']) ? (float)$_POST['min_quantity'] : 1.00;
-        $isOpened   = isset($_POST['is_opened']) ? 1 : 0;
-        $openedAt   = ($isOpened && !empty($_POST['opened_at'])) ? $_POST['opened_at'] : ($isOpened ? date('Y-m-d') : null);
-
-        // Alt kategoriye göre kritik eşiği ve tipi doğrula
-        if (!empty($subCat)) {
-            $stmtTip = $pdo->prepare("SELECT id, min_threshold FROM product_types WHERE category = ? AND (name = ? OR sub_category = ?) LIMIT 1");
-            $stmtTip->execute([$_POST['category'] ?? '', $subCat, $subCat]);
-            $tipRow = $stmtTip->fetch();
-            if (!$tipRow) {
-                // Kategori adı varyasyonu durumunda doğrudan alt kategori adıyla dene
-                $stmtTipFallback = $pdo->prepare("SELECT id, min_threshold FROM product_types WHERE (name = ? OR sub_category = ?) LIMIT 1");
-                $stmtTipFallback->execute([$subCat, $subCat]);
-                $tipRow = $stmtTipFallback->fetch();
-            }
-            if ($tipRow) { 
-                $productTypeId = $tipRow['id'];
-                $minQty = (float)$tipRow['min_threshold']; 
-            }
-        }
-
-        $sql = "INSERT INTO products (
-                    id, name, barcode, brand, product_type, product_type_id,
-                    category, sub_category,
-                    quantity, min_quantity, unit, cabinet_id, shelf_location,
-                    purchase_date, expiry_date, is_opened, opened_at, added_by_user_id
-                ) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute([
-            $id, $_POST['name'],
-            $barcode, $_POST['brand'] ?? null,
-            $productType, $productTypeId,
-            $_POST['category'],
-            $_POST['sub_category'] ?? '', $_POST['quantity'],
-            $minQty, birimDogrula($_POST['unit'] ?? ''),
-
-            $cabId, $_POST['shelf_location'] ?? null,
-            $_POST['purchase_date'],
-            $expiryDate, $isOpened,
-            $openedAt, $_SESSION['user_id']
-        ]);
-
-        // Loglama
-        $stmtCab = $pdo->prepare("SELECT name FROM cabinets WHERE id = ?");
-        $stmtCab->execute([$cabId]);
-        $dolapAdi = $stmtCab->fetchColumn() ?: 'Bilinmeyen Dolap';
-
-        auditLog('EKLEME', "{$_POST['name']} ({$_POST['quantity']} {$_POST['unit']}) sisteme eklendi. Dolap: $dolapAdi");
+        urunOlustur($pdo, $urun);
+        auditLog('EKLEME', "{$urun['name']} ({$urun['quantity']} {$urun['unit']}) sisteme eklendi. Dolap: $dolapAdi");
 
         if (isset($_POST['devam'])) {
-            $_SESSION['son_eklenen'] = "{$_POST['name']} ($dolapAdi)";
+            $_SESSION['son_eklenen'] = "{$urun['name']} ($dolapAdi)";
             header("Location: urun-ekle.php");
             exit;
         }
