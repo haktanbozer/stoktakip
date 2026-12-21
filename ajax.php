@@ -348,8 +348,14 @@ try {
             $tuketilenMiktar = min($mevcutMiktar, $adet);
             $yeniMiktar      = max(0, $mevcutMiktar - $adet);
 
-            $stmtCons = $pdo->prepare("INSERT INTO consumption_history (product_id, amount, consumed_at) VALUES (?, ?, NOW())");
-            $stmtCons->execute([$id, $tuketilenMiktar]);
+            $stmtCons = $pdo->prepare("INSERT INTO consumption_history (product_id, urun_adi, marka, birim, city_id, amount, consumed_at)
+                SELECT p.id, p.name, p.brand, p.unit, l.city_id, ?, NOW()
+                FROM products p
+                JOIN cabinets cab ON p.cabinet_id = cab.id
+                JOIN rooms r ON cab.room_id = r.id
+                JOIN locations l ON r.location_id = l.id
+                WHERE p.id = ?");
+            $stmtCons->execute([$tuketilenMiktar, $id]);
 
             $update = $pdo->prepare("UPDATE products SET quantity = ? WHERE id = ?");
             $update->execute([$yeniMiktar, $id]);

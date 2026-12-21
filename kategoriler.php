@@ -173,7 +173,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $altKatAdi   = trim($_POST['tip_alt_kategori'] ?? '');
         $tipAdi      = !empty($_POST['tip_adi']) ? trim($_POST['tip_adi']) : $altKatAdi;
         $varsayBirim = birimDogrula($_POST['tip_birim'] ?? 'Adet');
-        $esik        = (float)($_POST['tip_esik'] ?? 1.00);
+        $esik        = max(0, (float)($_POST['tip_esik'] ?? 1.00));
 
         if (empty($altKatAdi) || empty($katAdi)) {
             $mesaj = "Kategori ve Alt Kategori zorunludur.";
@@ -198,7 +198,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 6. ÜRÜN TİPİ EŞİK / BİRİM GÜNCELLEME
     elseif (isset($_POST['urun_tipi_guncelle'])) {
         $tipId = $_POST['tip_id'];
-        $esik  = (float)$_POST['guncel_esik'];
+        $esik  = max(0, (float)($_POST['guncel_esik'] ?? 1));
         $birim = birimDogrula($_POST['guncel_birim'] ?? 'Adet');
 
         $upd = $pdo->prepare("UPDATE product_types SET min_threshold = ?, default_unit = ? WHERE id = ?");
@@ -283,6 +283,9 @@ $tiplerSQL = "SELECT pt.*, COUNT(p.id) as urun_sayisi, COALESCE(SUM(p.quantity),
               GROUP BY pt.id
               ORDER BY pt.category ASC, pt.name ASC";
 $tumTipler = $pdo->query($tiplerSQL)->fetchAll(PDO::FETCH_ASSOC);
+
+// Bu sayfa tüm konumları gösterir; hangi cins hangi şehirde azaldı?
+$azalanCinsler = azalanSehirler($pdo->query(azalanStoklarSQL())->fetchAll());
 
 require 'header.php';
 
@@ -452,7 +455,7 @@ require 'header.php';
                         🏷️ Alt Kategori Kritik Stok Eşikleri
                     </h3>
                     <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Alt kategorileriniz için (örn: Bulaşık Deterjanı, Kaşar Peyniri, Siyez Bulguru) evde bulunması gereken minimum kritik stok seviyesini ve birimini buradan yönetebilirsiniz.
+                        Alt kategorileriniz için (örn: Bulaşık Deterjanı, Kaşar Peyniri, Siyez Bulguru) evde bulunması gereken minimum kritik stok seviyesini ve birimini buradan yönetebilirsiniz. Bir şehirdeki toplam stok eşiğin <strong>altına</strong> inince uyarı gelir: eşik 1 ise ürün bitince, 2 ise son 1 tane kalınca. Uyarı istemiyorsanız 0 yazın.
                     </p>
                 </div>
                 <form method="POST" data-onay="Et/Tavuk/Balık hariç TÜM alt kategori ve ürünlerin birimi Adet, kritik eşiği 1 yapılacak. Elle girdiğiniz eşikler silinir. Devam edilsin mi?" class="shrink-0">
@@ -527,13 +530,15 @@ require 'header.php';
                             <?php foreach($tumTipler as $t): 
                                 $toplamStok = (float)$t['toplam_stok'];
                                 $esikMiktar = (float)$t['min_threshold'];
-                                $stokRozet = ($toplamStok <= 0) 
+                                $stokRozet = !$t['urun_sayisi']
+                                    ? '<span class="text-slate-400">Kayıt yok</span>'
+                                    : (($toplamStok <= 0) 
                                     ? '<span class="text-red-600 font-bold">0 ' . htmlspecialchars($t['default_unit']) . ' (Tükendi)</span>' 
-                                    : (($toplamStok <= $esikMiktar) 
-                                        ? '<span class="text-amber-600 font-bold">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . ' (Kritik)</span>' 
-                                        : '<span class="text-slate-700 dark:text-slate-300 font-medium">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . '</span>');
+                                    : (isset($azalanCinsler[$t['id']]) 
+                                        ? '<span class="text-amber-600 font-bold">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . ' (Kritik: ' . htmlspecialchars($azalanCinsler[$t['id']]) . ')</span>' 
+                                        : '<span class="text-slate-700 dark:text-slate-300 font-medium">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . '</span>'));
                             ?>
-                                <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                                <tr id="tip-<?= htmlspecialchars($t['id']) ?>" class="scroll-mt-28 target:bg-amber-50 dark:target:bg-amber-900/20 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                                     <td class="p-3 font-bold text-slate-800 dark:text-white">
                                         🏷️ <?= htmlspecialchars($t['name']) ?>
                                         <span class="block text-xs font-normal text-slate-400"><?= (int)$t['urun_sayisi'] ?> paket kayıtlı</span>
@@ -553,7 +558,7 @@ require 'header.php';
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="urun_tipi_guncelle" value="1">
                                             <input type="hidden" name="tip_id" value="<?= $t['id'] ?>">
-                                            <input type="number" step="0.01" name="guncel_esik" value="<?= $esikMiktar ?>" class="w-16 p-1 border rounded text-xs text-center border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white">
+                                            <input type="number" step="0.01" min="0" name="guncel_esik" value="<?= $esikMiktar ?>" class="w-16 p-1 border rounded text-xs text-center border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white">
                                             <select name="guncel_birim" class="p-1 border rounded text-xs dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                                                 <?php foreach(['Adet', 'Paket', 'Kg', 'Litre'] as $b): ?>
                                                     <option value="<?= $b ?>" <?= $b == $t['default_unit'] ? 'selected' : '' ?>><?= $b ?></option>

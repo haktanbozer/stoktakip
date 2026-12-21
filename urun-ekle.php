@@ -670,10 +670,10 @@ async function onAltKategoriSecildi() {
         const data = await res.json();
         if (data) {
             if (hiddenId) hiddenId.value = data.id || '';
-            if (hiddenMin) hiddenMin.value = data.min_threshold || 1.00;
+            if (hiddenMin) hiddenMin.value = parseFloat(data.min_threshold ?? 1);
             const esikMiktarEl = document.getElementById('altKatEsikMiktar');
             const esikBirimEl = document.getElementById('altKatEsikBirim');
-            if (esikMiktarEl) esikMiktarEl.textContent = data.min_threshold || 1.00;
+            if (esikMiktarEl) esikMiktarEl.textContent = parseFloat(data.min_threshold ?? 1);
             if (esikBirimEl) esikBirimEl.textContent = data.default_unit || 'Adet';
             if (badge) badge.classList.remove('hidden');
 

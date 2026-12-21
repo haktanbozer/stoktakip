@@ -110,49 +110,37 @@ if (!isset($cspNonce)) {
                 global $pdo; 
                 if($pdo) {
                     bildirimleriGerekirseGuncelle($pdo);
-                    $sql = "SELECT n.*, 
-                                   p.name as urun_adi,
-                                   p.expiry_date,
-                                   p.quantity,
-                                   p.min_quantity,
-                                   p.unit,
+                    list($sehirKosulu, $params) = gorunenSehirKosulu();
+
+                    // Stok uyarılarının güncel toplamı (cins + şehir bazında)
+                    $azalanIndeksi = [];
+                    foreach (azalanStoklar($pdo) as $a) {
+                        $azalanIndeksi[$a['grup'] . '|' . $a['city_id']] = $a;
+                    }
+
+                    // Öncelik: 1) süresi dolan  2) bugün dolan  3) tükenen  4) SKT'si yaklaşan  5) azalan
+                    $sql = "SELECT n.id, n.tur, n.grup, n.city_id, n.product_name,
+                                   p.expiry_date, p.quantity, p.unit,
                                    c.name as dolap_adi,
                                    r.name as oda_adi,
                                    l.name as mekan_adi
                             FROM notifications n
                             INNER JOIN products p ON n.product_id = p.id
-                            LEFT JOIN cabinets c ON p.cabinet_id = c.id
-                            LEFT JOIN rooms r ON c.room_id = r.id
-                            LEFT JOIN locations l ON r.location_id = l.id
-                            WHERE n.is_read = 0";
-                    
-                    $params = [];
-
-                    if (isset($_SESSION['aktif_sehir_id'])) {
-                        $sql .= " AND l.city_id = ?";
-                        $params[] = $_SESSION['aktif_sehir_id'];
-                    } elseif (isset($_SESSION['user_id']) && ($_SESSION['role'] ?? '') !== 'ADMIN') {
-                        $sql .= " AND l.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
-                        $params[] = $_SESSION['user_id'];
-                    }
-
-                    // Akıllı Öncelik Sıralaması:
-                    // 1. Süresi dolanlar ve bugün olanlar en üstte
-                    // 2. Stoğu tükenenler (0 adet)
-                    // 3. SKT'si 1-7 gün kalanlar
-                    // 4. Kritik stok seviyesindekiler
-                    $sql .= " ORDER BY 
-                                CASE 
-                                    WHEN p.expiry_date IS NOT NULL AND p.expiry_date < CURRENT_DATE THEN 1
-                                    WHEN p.expiry_date IS NOT NULL AND p.expiry_date = CURRENT_DATE THEN 2
-                                    WHEN p.quantity <= 0 THEN 3
-                                    WHEN p.expiry_date IS NOT NULL AND p.expiry_date <= DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY) THEN 4
-                                    WHEN p.quantity <= p.min_quantity THEN 5
-                                    ELSE 6
+                            JOIN cabinets c ON p.cabinet_id = c.id
+                            JOIN rooms r ON c.room_id = r.id
+                            JOIN locations l ON r.location_id = l.id
+                            WHERE n.is_read = 0 AND $sehirKosulu
+                            ORDER BY
+                                CASE
+                                    WHEN n.tur = 'skt' AND p.expiry_date < CURRENT_DATE THEN 1
+                                    WHEN n.tur = 'skt' AND p.expiry_date = CURRENT_DATE THEN 2
+                                    WHEN n.tur = 'stok' AND n.severity = 'critical' THEN 3
+                                    WHEN n.tur = 'skt' THEN 4
+                                    ELSE 5
                                 END ASC,
-                                CASE WHEN p.expiry_date IS NOT NULL THEN p.expiry_date ELSE '9999-12-31' END ASC,
+                                CASE WHEN n.tur = 'skt' THEN p.expiry_date END ASC,
                                 n.timestamp DESC
-                              LIMIT 15";
+                            LIMIT 15";
 
                     $stmt = $pdo->prepare($sql);
                     $stmt->execute($params);
@@ -171,7 +159,7 @@ if (!isset($cspNonce)) {
                     <?php endif; ?>
                 </button>
 
-                <div id="notifDropdownMenu" class="absolute right-0 top-full mt-2 w-80 md:w-96 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 hidden z-50 overflow-hidden">
+                <div id="notifDropdownMenu" class="absolute right-0 md:right-auto md:left-0 top-full mt-2 w-80 md:w-96 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 hidden z-50 overflow-hidden">
                     <div class="bg-slate-50 dark:bg-slate-900 p-3 border-b dark:border-slate-700 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase flex justify-between items-center">
                         <div class="flex items-center gap-2">
                             <span>Bildirimler</span>
@@ -192,74 +180,42 @@ if (!isset($cspNonce)) {
                             <div class="p-5 text-center text-slate-400 dark:text-slate-500 text-sm">Bu konumda yeni bildirim yok 🎉</div>
                         <?php else: ?>
                             <?php foreach($bildirimler as $notif): 
-                                $hasExpiry       = !empty($notif['expiry_date']);
-                                $qty             = (float)($notif['quantity'] ?? 0);
-                                $minQty          = (float)($notif['min_quantity'] ?? 1);
-                                $unit            = htmlspecialchars($notif['unit'] ?? 'Adet');
-                                $isDepleted      = ($qty <= 0);
-                                $isCriticalStock = ($qty <= $minQty);
-
-                                if ($hasExpiry) {
-                                    $notifBugun = new DateTime('today');
-                                    $skt        = new DateTime($notif['expiry_date']);
-                                    $fark       = (int)$notifBugun->diff($skt)->format('%r%a');
+                                $stokUyarisi = $notif['tur'] === 'stok';
+                                if ($stokUyarisi) {
+                                    $azalan = $azalanIndeksi[$notif['grup'] . '|' . $notif['city_id']] ?? null;
+                                    $toplam = (float)($azalan['toplam'] ?? 0);
+                                    $birim  = htmlspecialchars($azalan['birim'] ?? $notif['unit']);
                                 } else {
-                                    $fark       = null;
+                                    $fark = (int)(new DateTime('today'))->diff(new DateTime($notif['expiry_date']))->format('%r%a');
                                 }
                             ?>
                             <div class="p-3 border-b dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition relative group/item text-slate-800 dark:text-slate-200">
-                                <p class="text-sm font-bold truncate pr-6"><?= htmlspecialchars($notif['urun_adi']) ?></p>
+                                <p class="text-sm font-bold truncate pr-6"><?= htmlspecialchars($notif['product_name']) ?></p>
                                 
                                 <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 mb-1.5 flex items-center gap-1">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                                    <?= htmlspecialchars($notif['mekan_adi'] ?? '') ?> &rsaquo; 
-                                    <?= htmlspecialchars($notif['oda_adi'] ?? '') ?> &rsaquo; 
-                                    <?= htmlspecialchars($notif['dolap_adi'] ?? '') ?>
+                                    <?php if ($stokUyarisi): ?>
+                                        <?= htmlspecialchars($azalan['sehir'] ?? $notif['mekan_adi']) ?> &middot; tüm dolapların toplamı
+                                    <?php else: ?>
+                                        <?= htmlspecialchars($notif['mekan_adi']) ?> &rsaquo;
+                                        <?= htmlspecialchars($notif['oda_adi']) ?> &rsaquo;
+                                        <?= htmlspecialchars($notif['dolap_adi']) ?>
+                                    <?php endif; ?>
                                 </p>
 
                                 <div class="text-xs font-semibold flex items-center gap-1.5 flex-wrap">
-                                    <?php if (!$hasExpiry): ?>
-                                        <!-- SKT'SİZ (SÜRESİZ) ÜRÜNLER: ASLA "SÜRESİ GEÇTİ" YAZMAZ -->
-                                        <?php if ($isDepleted): ?>
-                                            <span class="text-red-600 dark:text-red-400 font-bold flex items-center gap-1">
-                                                🔴 Stok Tükendi (0 <?= $unit ?>)
-                                            </span>
-                                        <?php else: ?>
-                                            <span class="text-amber-600 dark:text-amber-400 font-bold flex items-center gap-1">
-                                                ⚠️ Kritik Stok Seviyesi (<?= $qty ?> <?= $unit ?> kaldı)
-                                            </span>
-                                        <?php endif; ?>
-
+                                    <?php if ($stokUyarisi && $toplam <= 0): ?>
+                                        <span class="text-red-600 dark:text-red-400 font-bold">🔴 Stok Tükendi</span>
+                                    <?php elseif ($stokUyarisi): ?>
+                                        <span class="text-amber-600 dark:text-amber-400 font-bold">
+                                            ⚠️ Stok Azaldı (<?= $toplam ?> <?= $birim ?> kaldı, eşik <?= (float)($azalan['esik'] ?? 0) ?>)
+                                        </span>
+                                    <?php elseif ($fark < 0): ?>
+                                        <span class="text-red-600 dark:text-red-400 font-bold">⚠️ Süresi Geçti (<?= abs($fark) ?> gün önce)</span>
+                                    <?php elseif ($fark === 0): ?>
+                                        <span class="text-red-600 dark:text-red-400 font-bold animate-pulse">⚠️ Son Kullanma Tarihi Bugün!</span>
                                     <?php else: ?>
-                                        <!-- SKT'Lİ ÜRÜNLER -->
-                                        <?php if ($fark < 0): ?>
-                                            <span class="text-red-600 dark:text-red-400 font-bold">
-                                                ⚠️ Süresi Geçti (<?= abs($fark) ?> gün önce)
-                                            </span>
-                                        <?php elseif ($fark === 0): ?>
-                                            <span class="text-red-600 dark:text-red-400 font-bold animate-pulse">
-                                                ⚠️ Son Kullanma Tarihi Bugün!
-                                            </span>
-                                        <?php elseif ($fark <= 7): ?>
-                                            <span class="text-orange-500 font-bold">
-                                                ⏳ <?= $fark ?> gün kaldı
-                                            </span>
-                                        <?php endif; ?>
-
-                                        <!-- SKT'si ileri tarihte veya normal olsa bile stok bitmiş/kritikse ek göster -->
-                                        <?php if ($isDepleted): ?>
-                                            <span class="text-red-600 dark:text-red-400 font-bold text-[11px] bg-red-100 dark:bg-red-900/40 px-1.5 py-0.5 rounded">
-                                                🔴 Stok Bitti
-                                            </span>
-                                        <?php elseif ($isCriticalStock && ($fark > 7 || $fark === null)): ?>
-                                            <span class="text-amber-600 dark:text-amber-400 font-bold">
-                                                ⚠️ Kritik Stok (<?= $qty ?> <?= $unit ?> kaldı)
-                                            </span>
-                                        <?php elseif ($isCriticalStock && $fark <= 7): ?>
-                                            <span class="text-amber-600 dark:text-amber-400 text-[11px] bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded">
-                                                (<?= $qty ?> <?= $unit ?>)
-                                            </span>
-                                        <?php endif; ?>
+                                        <span class="text-orange-500 font-bold">⏳ <?= $fark ?> gün kaldı</span>
                                     <?php endif; ?>
                                 </div>
                                 

@@ -98,9 +98,6 @@ $kullanicilariCek = $pdo->query("SELECT u.id as user_id, u.email, u.username, u.
     GROUP BY u.id");
 $kullanicilar = $kullanicilariCek->fetchAll(PDO::FETCH_ASSOC);
 
-// Tipler tablosundaki min_threshold değerleri
-$tipBilgileri = $pdo->query("SELECT id, name, category, default_unit, min_threshold FROM product_types")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
-
 // Ürünleri getirecek ortak fonksiyon (şehir filtreli)
 function urunleriGetir(PDO $pdo, ?array $sehirIdler = null): array {
     if ($sehirIdler && count($sehirIdler) > 0) {
@@ -207,7 +204,7 @@ foreach ($kullanicilar as $kullanici) {
         $sktUyarisiSayisi = 0;
 
         foreach ($urunler as $urun) {
-            if (empty($urun['expiry_date'])) continue;
+            if (empty($urun['expiry_date']) || (float)$urun['quantity'] <= 0) continue; // Biten paketin tarihi önemsiz
 
             $skt = new DateTime($urun['expiry_date']);
             $fark = $bugun->diff($skt);
@@ -324,92 +321,29 @@ foreach ($kullanicilar as $kullanici) {
     // RAPOR 2: HAFTALIK PAZARTESİ ALIŞVERİŞ LİSTESİ VE KRİTİK EŞİK RAPORU
     // ────────────────────────────────────────────────────────────────────────
     if (in_array('alisveris', $calisacakRaporlar)) {
-        $cinsGruplari = [];
-        $tekilKritikler = [];
-
-        foreach ($urunler as $urun) {
-            $miktar = (float)$urun['quantity'];
-            $konum  = htmlspecialchars(
-                ($urun['mekan_adi'] ?? '-') . " › " . 
-                ($urun['oda_adi'] ?? '-') . " › " . 
-                ($urun['dolap_adi'] ?? '-')
-            );
-
-            $tipId = !empty($urun['product_type_id']) ? $urun['product_type_id'] : null;
-
-            if ($tipId) {
-                if (!isset($cinsGruplari[$tipId])) {
-                    $cinsAdi   = $tipBilgileri[$tipId]['name'] ?? ($urun['product_type'] ?: $urun['name']);
-                    $cinsBirim = $tipBilgileri[$tipId]['default_unit'] ?? $urun['unit'];
-                    $cinsEsik  = isset($tipBilgileri[$tipId]['min_threshold']) ? (float)$tipBilgileri[$tipId]['min_threshold'] : (float)$urun['min_quantity'];
-                    
-                    $cinsGruplari[$tipId] = [
-                        'ad'       => $cinsAdi,
-                        'birim'    => htmlspecialchars($cinsBirim),
-                        'esik'     => $cinsEsik,
-                        'toplam'   => 0.0,
-                        'konum'    => $konum,
-                        'sonMarka' => $urun['brand'] ?? ''
-                    ];
-                }
-                $cinsGruplari[$tipId]['toplam'] += $miktar;
-            } else {
-                $kritikSeviye = isset($urun['min_quantity']) ? (float)$urun['min_quantity'] : 1.0;
-                if ($miktar <= $kritikSeviye) {
-                    $tekilKritikler[] = [
-                        'ad'       => $urun['name'],
-                        'marka'    => $urun['brand'] ?? '',
-                        'miktar'   => $miktar,
-                        'esik'     => $kritikSeviye,
-                        'birim'    => htmlspecialchars($urun['unit']),
-                        'konum'    => $konum
-                    ];
-                }
-            }
-        }
+        // Azalan stoklar uygulamadaki bildirimlerle aynı sorgudan gelir (cins + şehir bazında)
+        $urunIndeksi = array_column($urunler, null, 'id');
+        $kosul = $sehirIdler ? 'l.city_id IN (' . implode(',', array_fill(0, count($sehirIdler), '?')) . ')' : '1=1';
+        $stmtAzalan = $pdo->prepare(azalanStoklarSQL($kosul) . ' ORDER BY toplam ASC, ad ASC');
+        $stmtAzalan->execute($sehirIdler ?: []);
 
         $alisverisSatirlariHtml = "";
         $alisverisMaddeSayisi = 0;
 
-        // Cins bazlı kritik stoklar
-        foreach ($cinsGruplari as $cins) {
-            if ($cins['toplam'] <= $cins['esik']) {
-                $alisverisMaddeSayisi++;
-                $eksikMiktar = max(1.0, (float)($cins['esik'] - $cins['toplam']));
-                $durumRenk = ($cins['toplam'] <= 0) ? "#ef4444" : "#f97316";
-                $durumYazi = ($cins['toplam'] <= 0) ? "TÜKENDİ (0)" : "Kritik ({$cins['toplam']} {$cins['birim']})";
-
-                $alisverisSatirlariHtml .= "
-                <tr>
-                    <td style='padding:10px 12px; border-bottom:1px solid #f1f5f9;'>
-                        <div style='display:flex; align-items:flex-start; gap:8px;'>
-                            <span style='font-size:16px; line-height:1; color:#94a3b8;'>☐</span>
-                            <div>
-                                <b style='color:#0f172a; font-size:14px;'>" . htmlspecialchars($cins['ad']) . "</b>
-                                " . ($cins['sonMarka'] && $cins['sonMarka'] !== 'Açık / Markasız' ? "<span style='color:#64748b; font-size:11px;'> (Tercih: " . htmlspecialchars($cins['sonMarka']) . ")</span>" : "") . "
-                                <div style='font-size:11px; color:#94a3b8; margin-top:2px;'>📍 Normal Yeri: {$cins['konum']}</div>
-                            </div>
-                        </div>
-                    </td>
-                    <td style='padding:10px 12px; border-bottom:1px solid #f1f5f9; text-align:center;'>
-                        <span style='font-size:11px; font-weight:bold; color:{$durumRenk};'>{$durumYazi}</span>
-                        <div style='font-size:10px; color:#94a3b8;'>Eşik: {$cins['esik']} {$cins['birim']}</div>
-                    </td>
-                    <td style='padding:10px 12px; border-bottom:1px solid #f1f5f9; text-align:right;'>
-                        <span style='background:#dcfce7; color:#15803d; font-weight:bold; font-size:12px; padding:4px 8px; border-radius:6px; display:inline-block;'>
-                            +{$eksikMiktar} {$cins['birim']} Al
-                        </span>
-                    </td>
-                </tr>";
-            }
-        }
-
-        // Tekil kritik ürünler
-        foreach ($tekilKritikler as $tk) {
+        foreach ($stmtAzalan->fetchAll() as $grup) {
+            $ornek = $urunIndeksi[$grup['ornek_urun_id']] ?? [];
+            $cins = [
+                'ad'       => $grup['ad'],
+                'birim'    => htmlspecialchars($grup['birim']),
+                'esik'     => (float)$grup['esik'],
+                'toplam'   => (float)$grup['toplam'],
+                'konum'    => htmlspecialchars($grup['sehir'] . ' › ' . ($ornek['mekan_adi'] ?? '-') . ' › ' . ($ornek['oda_adi'] ?? '-') . ' › ' . ($ornek['dolap_adi'] ?? '-')),
+                'sonMarka' => $ornek['brand'] ?? ''
+            ];
             $alisverisMaddeSayisi++;
-            $eksikMiktar = max(1.0, (float)($tk['esik'] - $tk['miktar']));
-            $durumRenk = ($tk['miktar'] <= 0) ? "#ef4444" : "#f97316";
-            $durumYazi = ($tk['miktar'] <= 0) ? "TÜKENDİ (0)" : "Kritik ({$tk['miktar']} {$tk['birim']})";
+            $eksikMiktar = max(1.0, $cins['esik'] - $cins['toplam']);
+            $durumRenk = ($cins['toplam'] <= 0) ? "#ef4444" : "#f97316";
+            $durumYazi = ($cins['toplam'] <= 0) ? "TÜKENDİ (0)" : "Kritik ({$cins['toplam']} {$cins['birim']})";
 
             $alisverisSatirlariHtml .= "
             <tr>
@@ -417,19 +351,19 @@ foreach ($kullanicilar as $kullanici) {
                     <div style='display:flex; align-items:flex-start; gap:8px;'>
                         <span style='font-size:16px; line-height:1; color:#94a3b8;'>☐</span>
                         <div>
-                            <b style='color:#0f172a; font-size:14px;'>" . htmlspecialchars($tk['ad']) . "</b>
-                            " . ($tk['marka'] && $tk['marka'] !== 'Açık / Markasız' ? "<span style='color:#64748b; font-size:11px;'> (" . htmlspecialchars($tk['marka']) . ")</span>" : "") . "
-                            <div style='font-size:11px; color:#94a3b8; margin-top:2px;'>📍 {$tk['konum']}</div>
+                            <b style='color:#0f172a; font-size:14px;'>" . htmlspecialchars($cins['ad']) . "</b>
+                            " . ($cins['sonMarka'] && $cins['sonMarka'] !== 'Açık / Markasız' ? "<span style='color:#64748b; font-size:11px;'> (Tercih: " . htmlspecialchars($cins['sonMarka']) . ")</span>" : "") . "
+                            <div style='font-size:11px; color:#94a3b8; margin-top:2px;'>📍 Normal Yeri: {$cins['konum']}</div>
                         </div>
                     </div>
                 </td>
                 <td style='padding:10px 12px; border-bottom:1px solid #f1f5f9; text-align:center;'>
                     <span style='font-size:11px; font-weight:bold; color:{$durumRenk};'>{$durumYazi}</span>
-                    <div style='font-size:10px; color:#94a3b8;'>Eşik: {$tk['esik']} {$tk['birim']}</div>
+                    <div style='font-size:10px; color:#94a3b8;'>Eşik: {$cins['esik']} {$cins['birim']}</div>
                 </td>
                 <td style='padding:10px 12px; border-bottom:1px solid #f1f5f9; text-align:right;'>
                     <span style='background:#dcfce7; color:#15803d; font-weight:bold; font-size:12px; padding:4px 8px; border-radius:6px; display:inline-block;'>
-                        +{$eksikMiktar} {$tk['birim']} Al
+                        +{$eksikMiktar} {$cins['birim']} Al
                     </span>
                 </td>
             </tr>";

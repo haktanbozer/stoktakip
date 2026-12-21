@@ -124,7 +124,7 @@ if (isset($_GET['veri'])) {
             $kosul[] = "l.city_id = ?";
             $cinsParams[] = $cityParam;
         }
-        $stmt = $pdo->prepare("SELECT pt.name, pt.category, pt.sub_category, pt.default_unit, pt.min_threshold,
+        $stmt = $pdo->prepare("SELECT pt.id, pt.name, pt.category, pt.sub_category, pt.default_unit, pt.min_threshold,
                 COALESCE(s.toplam_stok, 0) AS toplam_stok, COALESCE(s.paket_sayisi, 0) AS paket_sayisi
             FROM product_types pt
             LEFT JOIN (
@@ -138,7 +138,7 @@ if (isset($_GET['veri'])) {
             ) s ON s.product_type_id = pt.id
             ORDER BY pt.category ASC, pt.name ASC");
         $stmt->execute($cinsParams);
-        echo json_encode(['html' => cinsOzetiHtml($stmt->fetchAll())], JSON_INVALID_UTF8_SUBSTITUTE);
+        echo json_encode(['html' => cinsOzetiHtml($stmt->fetchAll(), azalanSehirler(azalanStoklar($pdo)))], JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
 
@@ -636,7 +636,7 @@ function mobilKart($urun) {
 }
 
 // "Cins Özeti" penceresinin içeriği (pencere açılınca istenir)
-function cinsOzetiHtml($cinsOzetleri) {
+function cinsOzetiHtml($cinsOzetleri, $azalanlar) {
     ob_start(); ?>
                 <?php if(empty($cinsOzetleri)): ?>
                     <div class="text-center py-8 text-slate-400">
@@ -659,11 +659,13 @@ function cinsOzetiHtml($cinsOzetleri) {
                                 <?php foreach($cinsOzetleri as $co): 
                                     $toplam = (float)$co['toplam_stok'];
                                     $esik   = (float)$co['min_threshold'];
-                                    $durum = ($toplam <= 0) 
+                                    $durum = !$co['paket_sayisi']
+                                        ? '<span class="text-[10px] text-slate-400">Kayıt yok</span>'
+                                        : (($toplam <= 0) 
                                         ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">TÜKENDİ</span>' 
-                                        : (($toplam <= $esik) 
-                                            ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">AZALDI</span>' 
-                                            : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300">YETERLİ</span>');
+                                        : (isset($azalanlar[$co['id']]) 
+                                            ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300" title="' . htmlspecialchars($azalanlar[$co['id']]) . '">AZALDI</span>' 
+                                            : '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300">YETERLİ</span>'));
                                 ?>
                                     <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30">
                                         <td class="p-3 font-bold text-slate-800 dark:text-slate-200">
@@ -757,7 +759,7 @@ $(document).ready(function() {
         e.preventDefault();
         const form = this;
         Swal.fire({
-            title: 'Silinsin mi?', text: "Bu işlem geri alınamaz!", icon: 'warning',
+            title: 'Silinsin mi?', text: "Ürün silinir, tüketim geçmişi saklanır. Bu işlem geri alınamaz!", icon: 'warning',
             showCancelButton: true, confirmButtonColor: '#ef4444', confirmButtonText: 'Evet, Sil', cancelButtonText: 'İptal',
             background: $('html').hasClass('dark') ? '#1e293b' : '#fff', color: $('html').hasClass('dark') ? '#fff' : '#000'
         }).then((res) => { if(res.isConfirmed) form.submit(); });

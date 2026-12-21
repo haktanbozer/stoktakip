@@ -74,6 +74,17 @@ foreach ($analizler as $a) {
     }
 }
 
+// Silinmiş ürünlerin geçmişi (ürün kaydı yok, bilgiler tüketim kaydından gelir)
+list($gecmisKosulu, $gecmisParams) = gorunenSehirKosulu();
+$stmt = $pdo->prepare("SELECT l.urun_adi, l.marka, l.birim, SUM(l.amount) AS toplam, COUNT(*) AS kez, MAX(l.consumed_at) AS son
+    FROM consumption_history l
+    WHERE l.product_id IS NULL AND l.consumed_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) AND $gecmisKosulu
+    GROUP BY l.urun_adi, l.marka, l.birim
+    ORDER BY son DESC
+    LIMIT 100");
+$stmt->execute($gecmisParams);
+$silinenGecmisi = $stmt->fetchAll();
+
 // Bitiş gününe göre en acilden en uzağa sırala
 usort($tahminEdilenler, function($a, $b) {
     return $a['days_remaining'] <=> $b['days_remaining'];
@@ -165,6 +176,40 @@ require 'header.php';
                 </table>
             </div>
         </div>
+
+        <?php if (!empty($silinenGecmisi)): ?>
+        <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 mt-6 transition-colors">
+            <h3 class="font-bold text-lg text-slate-800 dark:text-white mb-1">🗂️ Silinmiş Ürünlerin Geçmişi</h3>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mb-4">Envanterden silinen ürünlerin son 90 gündeki tüketimi.</p>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <thead class="bg-slate-50 dark:bg-slate-700/50 text-slate-500 dark:text-slate-400 font-bold border-b dark:border-slate-700">
+                        <tr>
+                            <th class="p-3">Ürün</th>
+                            <th class="p-3 text-center">Toplam Tüketim</th>
+                            <th class="p-3 text-center">Kaç Kez</th>
+                            <th class="p-3">Son Tüketim</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 dark:divide-slate-700 text-slate-600 dark:text-slate-300">
+                        <?php foreach ($silinenGecmisi as $g): ?>
+                        <tr>
+                            <td class="p-3 font-bold text-slate-800 dark:text-slate-200">
+                                <?= htmlspecialchars($g['urun_adi'] ?? 'Bilinmeyen ürün') ?>
+                                <?php if (!empty($g['marka'])): ?>
+                                    <span class="text-xs text-slate-400 font-normal block"><?= htmlspecialchars($g['marka']) ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="p-3 text-center font-mono"><?= (float)$g['toplam'] . ' ' . htmlspecialchars($g['birim'] ?? '') ?></td>
+                            <td class="p-3 text-center"><?= (int)$g['kez'] ?></td>
+                            <td class="p-3"><?= date('d.m.Y', strtotime($g['son'])) ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <?php endif; ?>
     </div>
 </div>
 </body>

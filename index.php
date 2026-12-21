@@ -28,7 +28,7 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
 }
 
 // 1. TÜM ÜRÜNLERİ ÇEK
-$sql = "SELECT p.id, p.name, p.brand, p.category, p.quantity, p.min_quantity, p.unit, p.product_type_id,
+$sql = "SELECT p.id, p.name, p.brand, p.category, p.quantity, p.unit,
                p.purchase_date, p.expiry_date, l.name as loc_name, r.name as room_name, c.name as cab_name 
         FROM products p $joinSQL $whereSQL 
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
@@ -44,41 +44,8 @@ $riskStats        = ['expired' => 0, 'critical' => 0, 'warning' => 0, 'safe' => 
 $catStats         = [];
 $yasGruplari      = ['0-30 Gün' => 0, '1-3 Ay' => 0, '3-6 Ay' => 0, '> 6 Ay' => 0];
 $kritikSktSayisi  = 0;
-$azalanStokSayisi = 0;
+$azalanStokSayisi = count(azalanStoklar($pdo));
 $yaklasanlar      = [];
-
-// Cins bazlı akıllı stok toplama
-$tipBilgileri = $pdo->query("SELECT id, name, default_unit, min_threshold FROM product_types")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
-$cinsGruplari = [];
-
-foreach ($tumUrunler as $urun) {
-    $miktar  = (float)$urun['quantity'];
-    $tipId   = !empty($urun['product_type_id']) ? $urun['product_type_id'] : null;
-
-    if ($tipId) {
-        if (!isset($cinsGruplari[$tipId])) {
-            $esik = isset($tipBilgileri[$tipId]['min_threshold']) ? (float)$tipBilgileri[$tipId]['min_threshold'] : (float)$urun['min_quantity'];
-            $cinsGruplari[$tipId] = [
-                'esik'   => $esik,
-                'toplam' => 0.0
-            ];
-        }
-        $cinsGruplari[$tipId]['toplam'] += $miktar;
-    } else {
-        // Cinsi olmayan tekil ürünler
-        $minStok = isset($urun['min_quantity']) ? (float)$urun['min_quantity'] : 1.0;
-        if ($miktar <= $minStok) {
-            $azalanStokSayisi++;
-        }
-    }
-}
-
-// Cins toplamları eşiğin altında olanları azalan sayısına ekle
-foreach ($cinsGruplari as $cg) {
-    if ($cg['toplam'] <= $cg['esik']) {
-        $azalanStokSayisi++;
-    }
-}
 
 foreach ($tumUrunler as $urun) {
     $miktar  = (float)$urun['quantity'];

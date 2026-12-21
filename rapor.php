@@ -26,7 +26,7 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
     $params[] = $_SESSION['aktif_sehir_id'];
 }
 
-$sql = "SELECT p.name, p.category, p.quantity, p.min_quantity, p.purchase_date, p.expiry_date, p.is_opened 
+$sql = "SELECT p.name, p.category, p.purchase_date, p.expiry_date, p.is_opened 
         FROM products p $joinSQL $whereSQL 
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 $stmt = $pdo->prepare($sql);
@@ -41,16 +41,9 @@ $bugun = $bugunTs;
 $riskStats = ['expired' => 0, 'critical' => 0, 'warning' => 0, 'safe' => 0];
 $yasStats  = ['new' => 0, 'stable' => 0, 'old' => 0];
 $catStats  = [];
-$azalanStokSayisi = 0;
+$azalanStokSayisi = count(azalanStoklar($pdo));
 
 foreach ($urunler as $u) {
-    $miktar  = (float)$u['quantity'];
-    $minStok = isset($u['min_quantity']) ? (float)$u['min_quantity'] : 1.0;
-
-    if ($miktar <= $minStok) {
-        $azalanStokSayisi++;
-    }
-
     // Risk Analizi
     if (empty($u['expiry_date'])) {
         $riskStats['safe']++;

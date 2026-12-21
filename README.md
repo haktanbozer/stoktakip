@@ -63,6 +63,12 @@ Sistem, ürünlerin son kullanma tarihine kalan gün sayısına göre **4 farkl�
 | **2 Gün** | 2 Gün Bildirimi | 🔴 Çok Kritik (Critical) | Kiler Şefi ile tarif üretilmesi önerilir |
 | **1 Gün** | Son Gün Uyarısı | 🔴 Son Çağrı (Critical) | Bozulmayı ve israfı önleyen son uyarı |
 
+### Kritik stok uyarısı nasıl hesaplanır?
+
+* Aynı alt kategorideki (cinsteki) tüm paketler **şehir bazında toplanır**; marka ve dolap fark etmez.
+* Toplam, cinsin eşiğinin **altına** inince uyarı gelir. Eşik 1 ise ürün bitince, 2 ise son 1 tane kalınca. Eşik 0 ise uyarı gelmez.
+* Eşikler **Kategoriler** sayfasından değiştirilir. Bildirimler, ana sayfa, rapor ve e-posta aynı hesabı (`db.php` içindeki `stokGruplariSQL`) kullanır.
+
 > 💡 **Not:** Bu eşikler veritabanındaki `notification_thresholds` tablosunda saklanır ve web panelindeki **Bildirim Ayarları** sayfasından dilediğiniz zaman güncellenebilir veya yeni günler eklenebilir.
 
 ---

@@ -104,6 +104,45 @@ function migrasyonlariCalistir(PDO $pdo) {
             $pdo->exec("INSERT INTO app_meta (anahtar, deger) VALUES ('bildirim_son', '0') ON DUPLICATE KEY UPDATE deger = '0'");
             $pdo->exec("INSERT INTO app_meta (anahtar, deger) VALUES ('sema_surumu', '1') ON DUPLICATE KEY UPDATE deger = '1'");
         }
+
+        if ($surum < 2) {
+            // Bildirimler: SKT uyarısı ürüne, stok uyarısı cins + şehre bağlıdır
+            if (!kolonVarMi($pdo, 'notifications', 'tur')) {
+                $pdo->exec("ALTER TABLE `notifications`
+                    ADD COLUMN `tur` VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'skt' AFTER `id`,
+                    ADD COLUMN `grup` VARCHAR(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `tur`,
+                    ADD COLUMN `city_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `grup`,
+                    ADD INDEX `idx_grup_sehir` (`grup`, `city_id`)");
+            }
+
+            // Tüketim geçmişi ürün silinse de kalır: ürünün o anki bilgileri kayda yazılır
+            if (!kolonVarMi($pdo, 'consumption_history', 'urun_adi')) {
+                $pdo->exec("ALTER TABLE `consumption_history`
+                    ADD COLUMN `urun_adi` VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `product_id`,
+                    ADD COLUMN `marka` VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `urun_adi`,
+                    ADD COLUMN `birim` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `marka`,
+                    ADD COLUMN `city_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `birim`");
+            }
+            $pdo->exec("UPDATE consumption_history ch
+                JOIN products p ON ch.product_id = p.id
+                JOIN cabinets c ON p.cabinet_id = c.id
+                JOIN rooms r ON c.room_id = r.id
+                JOIN locations l ON r.location_id = l.id
+                SET ch.urun_adi = p.name, ch.marka = p.brand, ch.birim = p.unit, ch.city_id = l.city_id
+                WHERE ch.urun_adi IS NULL");
+
+            $fk = $pdo->query("SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'consumption_history'
+                  AND REFERENCED_TABLE_NAME = 'products' AND DELETE_RULE = 'CASCADE'")->fetchColumn();
+            if ($fk) {
+                $pdo->exec("ALTER TABLE `consumption_history` DROP FOREIGN KEY `" . str_replace('`', '``', $fk) . "`");
+                $pdo->exec("ALTER TABLE `consumption_history` MODIFY COLUMN `product_id` VARCHAR(50) NULL DEFAULT NULL");
+                $pdo->exec("ALTER TABLE `consumption_history` ADD CONSTRAINT `fk_tuketim_urun` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE SET NULL");
+            }
+
+            $pdo->exec("UPDATE app_meta SET deger = '0' WHERE anahtar = 'bildirim_son'");
+            $pdo->exec("UPDATE app_meta SET deger = '2' WHERE anahtar = 'sema_surumu'");
+        }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
     }

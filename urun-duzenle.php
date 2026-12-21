@@ -276,10 +276,12 @@ require 'header.php';
                 </select>
                 <div id="altKatKritikBadge" class="mt-2 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded text-xs flex items-center justify-between text-amber-800 dark:text-amber-300 font-semibold">
                     <span>🔔 Bu alt kategori için kritik stok eşiği: <strong id="altKatEsikMiktar"><?= (float)($urun['min_quantity'] ?? 1.00) ?></strong> <span id="altKatEsikBirim"><?= htmlspecialchars($urun['unit'] ?? 'Adet') ?></span></span>
+                    <?php if (($_SESSION['role'] ?? '') === 'ADMIN'): ?>
+                        <a id="esikDegistir" href="kategoriler.php" class="underline whitespace-nowrap ml-2">Değiştir</a>
+                    <?php endif; ?>
                 </div>
                 <input type="hidden" name="product_type" id="productTypeHidden" value="<?= htmlspecialchars($urun['sub_category'] ?? '') ?>">
                 <input type="hidden" name="product_type_id" id="productTypeId" value="<?= htmlspecialchars($urun['product_type_id'] ?? '') ?>">
-                <input type="hidden" name="min_quantity" id="minQuantityInput" value="<?= htmlspecialchars($urun['min_quantity'] ?? '1.00') ?>">
             </div>
         </div>
 
@@ -314,9 +316,10 @@ require 'header.php';
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Mevcut Miktar</label>
                 <input type="number" step="0.01" name="quantity" value="<?= $urun['quantity'] ?>" required class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
             </div>
-            <div>
-                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Kritik Eşik (Min)</label>
-                <input type="number" step="0.01" name="min_quantity" value="<?= $urun['min_quantity'] ?? 1.00 ?>" required class="w-full p-2 border rounded border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white" title="Stok bu miktarın altına indiğinde uyarı verir">
+            <!-- Yalnızca alt kategorisi (cinsi) olmayan üründe geçerlidir; diğerlerinde eşik cinsten gelir -->
+            <div id="urunEsikAlani" class="<?= empty($urun['product_type_id']) ? '' : 'hidden' ?>">
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Kritik Eşik</label>
+                <input type="number" step="0.01" min="0" name="min_quantity" id="minQuantityInput" value="<?= $urun['min_quantity'] ?? 1.00 ?>" required class="w-full p-2 border rounded border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white" title="Stok bu miktarın altına indiğinde uyarı verir. 0 yazarsanız uyarı gelmez.">
             </div>
             <div>
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Birim</label>
@@ -484,6 +487,13 @@ async function fetchSubCategories() {
 }
 
 // ── ALT KATEGORİ KRİTİK EŞİK BAĞLANTISI ─────────────────────────────────
+// Eşik cinsten geliyorsa ürüne özel kutu gizlenir; "Değiştir" bağlantısı cinsin satırına gider
+function esikAlaniniGuncelle(tipId) {
+    document.getElementById('urunEsikAlani').classList.toggle('hidden', !!tipId);
+    const link = document.getElementById('esikDegistir');
+    if (link) link.href = 'kategoriler.php' + (tipId ? '#tip-' + encodeURIComponent(tipId) : '');
+}
+
 async function onAltKategoriSecildi() {
     const cat = document.getElementById('category').value;
     const sub = document.getElementById('sub_category').value;
@@ -497,6 +507,7 @@ async function onAltKategoriSecildi() {
         if (badge) badge.classList.add('hidden');
         if (hiddenType) hiddenType.value = '';
         if (hiddenId) hiddenId.value = '';
+        esikAlaniniGuncelle('');
         return;
     }
 
@@ -507,12 +518,13 @@ async function onAltKategoriSecildi() {
         const data = await res.json();
         if (data) {
             if (hiddenId) hiddenId.value = data.id || '';
-            if (hiddenMin) hiddenMin.value = data.min_threshold || 1.00;
+            esikAlaniniGuncelle(data.id);
+            if (hiddenMin && data.id) hiddenMin.value = parseFloat(data.min_threshold ?? 1);
             const esikMiktarEl = document.getElementById('altKatEsikMiktar');
             const esikBirimEl = document.getElementById('altKatEsikBirim');
-            if (esikMiktarEl) esikMiktarEl.textContent = data.min_threshold || 1.00;
+            if (esikMiktarEl) esikMiktarEl.textContent = parseFloat(data.min_threshold ?? 1);
             if (esikBirimEl) esikBirimEl.textContent = data.default_unit || 'Adet';
-            if (badge) badge.classList.remove('hidden');
+            if (badge) badge.classList.toggle('hidden', !data.id);
 
             if (data.default_unit && birimSel && !birimSel.value) {
                 birimSel.value = data.default_unit;
