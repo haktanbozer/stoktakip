@@ -122,7 +122,7 @@ Kurulum sihirbazında yer alan 6 ana bölümü yapılandırın:
    * **Kullanıcı Adı (`DB_USER`):** Veritabanı kullanıcı adı.
    * **Şifre (`DB_PASS`):** Veritabanı kullanıcısının şifresi.
 3. **👤 İlk Yönetici Hesabı:**
-   * Panele giriş yapacağınız yönetici kullanıcı adı, e-posta adresi ve en az 6 karakterli güçlü bir şifre belirleyin.
+   * Panele giriş yapacağınız yönetici kullanıcı adı, e-posta adresi ve en az 8 karakterli güçlü bir şifre belirleyin.
 4. **🛡️ Cron ve Güvenlik:**
    * **Cron Tokenı (`CRON_SECRET`):** Otomatik e-posta motorunun yetkisiz kişilerce tetiklenmesini engelleyen güvenlik anahtarıdır. Sistem sizin için **otomatik 32 karakterlik rastgele güvenli anahtar** üretir.
 5. **🤖 Google Gemini API (Opsiyonel):**
@@ -161,6 +161,7 @@ Eğer komut satırı veya FTP üzerinden manuel kurulum yapmayı tercih ediyorsa
    # --- UYGULAMA AYARLARI ---
    APP_ENV=production
    APP_URL="https://siteniz.com/stok-takip"
+   APP_TIMEZONE="Europe/Istanbul"
 
    # --- VERİTABANI AYARLARI ---
    DB_HOST=localhost
@@ -168,9 +169,8 @@ Eğer komut satırı veya FTP üzerinden manuel kurulum yapmayı tercih ediyorsa
    DB_USER=stok_kullanici
    DB_PASS=parolaniz
 
-   # Cron ve Güvenlik
+   # Cron ve Güvenlik (zorunlu: boşsa cron-mail.php web üzerinden çalışmaz)
    CRON_SECRET=rastgele_guclu_bir_anahtar_giriniz
-   APP_URL=https://siteniz.com/stok-takip
 
    # --- GOOGLE GEMINI API ---
    GEMINI_API_KEY=AIzaSy...
@@ -231,8 +231,17 @@ Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak des
 
 ## 🛡️ Güvenlik Tavsiyeleri (Canlı Sunucu İçin)
 
-* **`install.php` Güvenliği:** Kurulum tamamlandığında sistem `installed.lock` oluşturarak sihirbazı otomatik kilitler. Ek güvenlik için kurulum tamamlandıktan sonra `install.php` dosyasını sunucunuzdan silebilir veya adını değiştirebilirsiniz.
-* **`.env` Dosyası:** Web sunucunuzdaki `.htaccess` dosyası `.env`, `.log` ve `sessions/` dizinlerine dışarıdan doğrudan erişimi varsayılan olarak engeller. Bu dosyayı asla silmeyin.
+* **`install.php` Güvenliği:** Kurulum tamamlandığında sistem `installed.lock` oluşturarak sihirbazı kilitler. Kilit dosyası kaybolursa ve veritabanında kullanıcı varsa kilit kendiliğinden yeniden oluşturulur. Yine de kurulumdan sonra `install.php` dosyasını sunucudan silmeniz önerilir.
+* **`.env` Dosyası:** Depoda yer almaz; `.env.example` şablonundan veya kurulum sihirbazıyla oluşturulur. Git'e eklemeyin.
+* **`CRON_SECRET`:** Zorunludur. Eski sürümlerdeki varsayılan anahtar artık kabul edilmez. Anahtarı URL yerine `X-Cron-Token` başlığıyla da gönderebilirsiniz.
+* **`.htaccess`:** `.env`, `.git/`, `logs/`, `sessions/`, yedek dosyaları ve yalnızca içeriden kullanılan PHP dosyalarını dışarıya kapatır. Bu dosyayı silmeyin.
+* **Nginx kullanıyorsanız** `.htaccess` çalışmaz; sunucu ayarına şunu ekleyin:
+  ```nginx
+  location ~ /\.(?!well-known) { deny all; }
+  location ~ /(logs|sessions|PHPMailer|araclar)/ { deny all; }
+  location ~ /(cekirdek|db|migrations|header|sidebar)\.php$ { deny all; }
+  location ~ \.(sql|log|bak|old|lock|md|ini|sh|zip|gz)$ { deny all; }
+  ```
 * **HTTPS Kullanımı:** Kamera ile barkod tarama özelliğinin (WebRTC) iOS Safari ve Android Chrome üzerinde çalışabilmesi için sitenizin **HTTPS (SSL)** protokolüyle çalışması gerekmektedir (Yerel ağda `localhost` üzerinde SSL olmadan da çalışır).
 
 ---
@@ -243,12 +252,16 @@ Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak des
 stok-takip/
 ├── icons/                  # PWA mobil uygulama ikonları (72x72 -> 512x512)
 ├── logs/                   # Güvenli sistem ve hata logları (.htaccess ile kilitli)
-├── PHPMailer/              # SMTP e-posta gönderim kütüphanesi (v6.9)
+├── assets/                 # Derlenmiş CSS, ortak JS ve yerel kütüphaneler (CDN kullanılmaz)
+├── araclar/                # CSS derleme ayarları (yalnızca geliştirme için)
+├── PHPMailer/              # SMTP e-posta gönderim kütüphanesi (v7.0)
 ├── sessions/               # Güvenli PHP oturum dosyaları
 ├── ajax.php                # Dinamik AJAX uç noktaları ve API işlemleri
 ├── bildirim-ayarlari.php   # Bildirim günleri ve kritik eşik tercihleri
 ├── cron-mail.php           # Otomatik e-posta bildirim motoru (SKT & Alışveriş)
-├── db.php                  # PDO bağlantısı, CSP nonce'ları, oturum ve güvenlik kalkanı
+├── cekirdek.php            # .env, oturum, CSRF, CSP, loglama (veritabanından bağımsız)
+├── db.php                  # PDO bağlantısı, giriş kontrolü ve bildirim motoru
+├── migrations.php          # Şema güncellemeleri (her sürüm yalnızca bir kez çalışır)
 ├── envanter.php            # Gelişmiş filtreleme ve arama destekli stok listesi
 ├── excel-export.php        # CSV / Excel dışa aktarma servisi
 ├── excel-import.php        # Toplu CSV / Excel içe aktarma servisi
@@ -268,6 +281,17 @@ stok-takip/
 ├── .htaccess               # Apache güvenlik ve mod_rewrite başlıkları
 └── README.md               # Kapsamlı proje dokümantasyonu
 ```
+
+---
+
+## 🧑‍💻 Geliştirme Notları
+
+* **CSS:** PHP veya JS dosyalarında yeni bir Tailwind sınıfı kullandığınızda CSS'i yeniden derleyin:
+  ```bash
+  cd araclar && npm install && npm run css
+  ```
+* **JavaScript:** Güvenlik politikası (CSP) `onclick="..."` gibi satır içi olayları engeller. `addEventListener` veya `assets/js/app.js` içindeki `data-*` özniteliklerini kullanın; sayfa içi `<script>` etiketlerine `nonce="<?= $cspNonce ?>"` ekleyin.
+* **Veritabanı değişiklikleri:** `db.php` içindeki `SEMA_SURUMU` değerini artırıp `migrations.php` dosyasına yeni bir blok ekleyin.
 
 ---
 

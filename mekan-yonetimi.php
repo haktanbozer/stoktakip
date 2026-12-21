@@ -123,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (in_array($tablo, $izinliTablolar)) {
                 $stmtCheck = $pdo->prepare("SELECT name FROM $tablo WHERE id = ?");
                 $stmtCheck->execute([$silId]);
-                $itemName = $stmtCheck->fetchColumn() ?? 'Bilinmeyen Öğe';
+                $itemName = $stmtCheck->fetchColumn() ?: 'Bilinmeyen Öğe';
 
                 // Kademeli Ürün Kontrolü (Silme işlemlerinde ürün kaybını önle)
                 if ($tablo === 'cabinets') {
@@ -168,6 +168,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+    } catch (PDOException $e) {
+        sistemLogla("Mekan Yönetimi Hatası: " . $e->getMessage(), 'ERROR');
+        $mesaj = "İşlem sırasında bir veritabanı hatası oluştu.";
+        $mesajTuru = 'error';
     } catch (Exception $e) {
         $mesaj = $e->getMessage();
         $mesajTuru = 'error';
@@ -230,7 +234,7 @@ require 'header.php';
                                 <tr class="group hover:bg-white dark:hover:bg-slate-700 transition-colors">
                                     <td class="p-3 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($s['name']) ?></td>
                                     <td class="p-3 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Şehir', 'Şehri silerseniz bağlı mekanlar ve odalar etkilenecektir!')" class="inline">
+                                        <form method="POST" data-sil="Şehir" data-uyari="Şehri silerseniz bağlı mekanlar ve odalar etkilenecektir!" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cities">
                                             <input type="hidden" name="sil_id" value="<?= $s['id'] ?>">
@@ -275,7 +279,7 @@ require 'header.php';
                                     <td class="p-2 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($m['name']) ?></td>
                                     <td class="p-2 text-xs text-blue-500 dark:text-blue-400"><?= htmlspecialchars($m['city_name']) ?></td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Mekan')" class="inline">
+                                        <form method="POST" data-sil="Mekan" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="locations">
                                             <input type="hidden" name="sil_id" value="<?= $m['id'] ?>">
@@ -322,7 +326,7 @@ require 'header.php';
                                         <?= htmlspecialchars($o['loc_name']) ?> <span class="text-blue-500 dark:text-blue-400">(<?= htmlspecialchars($o['city_name']) ?>)</span>
                                     </td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Oda')" class="inline">
+                                        <form method="POST" data-sil="Oda" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="rooms">
                                             <input type="hidden" name="sil_id" value="<?= $o['id'] ?>">
@@ -401,7 +405,7 @@ require 'header.php';
                                         </span>
                                     </td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Dolap', '<?= (int)$d['urun_sayisi'] > 0 ? "Dikkat: Bu dolapta {$d['urun_sayisi']} adet ürün var!" : "Bu işlem geri alınamaz!" ?>')" class="inline">
+                                        <form method="POST" data-sil="Dolap"<?= (int)$d['urun_sayisi'] > 0 ? ' data-uyari="Dikkat: Bu dolapta ' . (int)$d['urun_sayisi'] . ' adet ürün var!"' : '' ?> class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cabinets">
                                             <input type="hidden" name="sil_id" value="<?= $d['id'] ?>">
@@ -421,8 +425,6 @@ require 'header.php';
     </div>
 </div>
 
-<!-- SweetAlert2 CDN Eklendi -->
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
 <script nonce="<?= $cspNonce ?>">
 
@@ -448,6 +450,10 @@ function confirmDelete(event, itemType, warningText = 'Bu işlem geri alınamaz!
         }
     });
 }
+
+document.querySelectorAll('form[data-sil]').forEach(form => {
+    form.addEventListener('submit', e => confirmDelete(e, form.dataset.sil, form.dataset.uyari));
+});
 </script>
 </body>
 </html>

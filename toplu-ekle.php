@@ -77,6 +77,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
     $count = count($urunler);
     $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
 
+    // Hazır sorgular döngü dışında, tüm satırlar tek transaction içinde
+    $stmtUrun = $pdo->prepare("INSERT INTO products
+        (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
+         cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
+    $dolapYetkileri = []; // Aynı dolap için yetki sorgusu bir kez yapılır
+    $pdo->beginTransaction();
+
     for ($i = 0; $i < $count; $i++) {
         $ad = trim($urunler[$i] ?? '');
         if ($ad === '') continue; // Boş satırları atla
@@ -87,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
         $pType   = $altKat; // Cins = Alt Kategori
         $miktar  = (float)($miktarlar[$i] ?? 1);
         if ($miktar <= 0) $miktar = 1.0;
-        $birim   = trim($birimler[$i] ?? 'Adet');
+        $birim   = birimDogrula($birimler[$i] ?? 'Adet');
 
         // SKT kontrolü: is_suresiz seçilmişse veya tarih boşsa NULL
         $isSuresiz = !empty($suresizler[$i]) && $suresizler[$i] === '1';
@@ -131,13 +139,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
 
         // IDOR Koruması: cabinet_id'nin kullanıcının yetkili şehrine ait olduğunu doğrula
         if (!$isAdmin) {
-            $stmtCabCheck = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                JOIN rooms r ON cab.room_id = r.id
-                JOIN locations l ON r.location_id = l.id
-                JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                WHERE cab.id = ?");
-            $stmtCabCheck->execute([$_SESSION['user_id'], $cabId]);
-            if ($stmtCabCheck->fetchColumn() == 0) {
+            if (!isset($dolapYetkileri[$cabId])) {
+                $stmtCabCheck = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
+                    JOIN rooms r ON cab.room_id = r.id
+                    JOIN locations l ON r.location_id = l.id
+                    JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
+                    WHERE cab.id = ?");
+                $stmtCabCheck->execute([$_SESSION['user_id'], $cabId]);
+                $dolapYetkileri[$cabId] = $stmtCabCheck->fetchColumn() > 0;
+            }
+            if (!$dolapYetkileri[$cabId]) {
                 $sonuc['hatali']++;
                 $sonuc['hatalar'][] = "$ad — Bu dolaba ekleme yetkiniz yok.";
                 sistemLogla("IDOR Girişimi - Yetkisiz dolaba ürün ekleme: user={$_SESSION['user_id']}, cabinet=$cabId", 'SECURITY');
@@ -147,11 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
 
         try {
             $id = uniqid('prod_');
-            $stmt = $pdo->prepare("INSERT INTO products
-                (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
-                 cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-            $stmt->execute([
+            $stmtUrun->execute([
                 $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: null, $pTypeId, $kat, $altKat, $miktar, $minQty, $birim,
                 $cabId, $genel_alim, $skt, $_SESSION['user_id']
             ]);
@@ -165,10 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
         }
     }
 
-    if ($sonuc['basarili'] > 0 && function_exists('bildirimleriGuncelle')) {
-        bildirimleriGuncelle($pdo);
-    }
-
+    $pdo->commit();
     $islemYapildi = true;
 }
 
@@ -267,10 +271,10 @@ require 'header.php';
             <!-- Hızlı Satır İşlemleri -->
             <div class="flex items-center gap-1.5 flex-wrap justify-between sm:justify-end">
                 <span class="text-xs text-slate-400 font-bold hidden sm:inline">Hızlı Satır:</span>
-                <button type="button" onclick="satirEkle()" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+1 Satır</button>
-                <button type="button" onclick="topluSatirEkle(5)" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+5 Satır</button>
-                <button type="button" onclick="topluSatirEkle(10)" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+10 Satır</button>
-                <button type="button" onclick="bosSatirlariTemizle()" class="px-2.5 py-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20 text-xs font-bold rounded-md transition" title="İsmi boş olan satırları sil">🧹 Boşları Sil</button>
+                <button type="button" data-satir-ekle="1" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+1 Satır</button>
+                <button type="button" data-satir-ekle="5" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+5 Satır</button>
+                <button type="button" data-satir-ekle="10" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-md transition">+10 Satır</button>
+                <button type="button" id="btnBoslariSil" class="px-2.5 py-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20 text-xs font-bold rounded-md transition" title="İsmi boş olan satırları sil">🧹 Boşları Sil</button>
             </div>
         </div>
     </div>
@@ -336,7 +340,7 @@ require 'header.php';
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="12" y1="8" x2="12" y2="16"/></svg>
                 Barkod Tarayıcı
             </h3>
-            <button type="button" onclick="barkodModalKapat()" class="text-slate-400 hover:text-red-500 transition-colors p-1">
+            <button type="button" id="btnBarkodKapat" class="text-slate-400 hover:text-red-500 transition-colors p-1">
                 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
         </div>
@@ -349,8 +353,8 @@ require 'header.php';
 
 <script nonce="<?= $cspNonce ?>">
 // Veritabanı Haritaları
-const KATEGORI_HARITASI = <?= json_encode($katHaritasi, JSON_UNESCAPED_UNICODE) ?>;
-const TIP_HARITASI      = <?= json_encode($tipHaritasi, JSON_UNESCAPED_UNICODE) ?>;
+const KATEGORI_HARITASI = <?= jsVeri($katHaritasi) ?>;
+const TIP_HARITASI      = <?= jsVeri($tipHaritasi) ?>;
 const BIRIMLER          = ['Adet', 'Paket', 'Kg', 'Litre'];
 
 let satirSayaci       = 0;
@@ -375,7 +379,7 @@ function satirEkle(varsayilanlar = {}) {
 
     // Kategori seçenekleri
     const katKeys = Object.keys(KATEGORI_HARITASI);
-    const katOpts = katKeys.map(k => `<option value="${k}" ${k === kat ? 'selected' : ''}>${k}</option>`).join('');
+    const katOpts = katKeys.map(k => `<option value="${escHtml(k)}" ${k === kat ? 'selected' : ''}>${escHtml(k)}</option>`).join('');
 
     // Birim seçenekleri
     const birimOpts = BIRIMLER.map(b => `<option value="${b}" ${b === birim ? 'selected' : ''}>${b}</option>`).join('');
@@ -383,9 +387,9 @@ function satirEkle(varsayilanlar = {}) {
     // Dolap seçenekleri
     let dolapOpts = '<option value="">Dolap Seç...</option>';
     if (currentDolaplar.length > 0) {
-        dolapOpts = currentDolaplar.map(d => `<option value="${d.id}" ${d.id === cabId ? 'selected' : ''}>${d.name}</option>`).join('');
+        dolapOpts = currentDolaplar.map(d => `<option value="${escHtml(d.id)}" ${d.id === cabId ? 'selected' : ''}>${escHtml(d.name)}</option>`).join('');
     } else if (cabId) {
-        dolapOpts = `<option value="${cabId}" selected>${currentGlobalCabName || 'Seçili Dolap'}</option>`;
+        dolapOpts = `<option value="${escHtml(cabId)}" selected>${escHtml(currentGlobalCabName || 'Seçili Dolap')}</option>`;
     }
 
     const tr = document.createElement('tr');
@@ -429,7 +433,7 @@ function satirEkle(varsayilanlar = {}) {
             <div class="flex items-center gap-1">
                 <input type="text" id="marka_${n}" name="brand[]" value="${escHtml(marka)}" placeholder="Marka..."
                     class="w-full p-1.5 border rounded-lg text-xs dark:bg-slate-700 dark:border-slate-600 dark:text-slate-300 focus:ring-1 focus:ring-blue-500 outline-none transition">
-                <button type="button" onclick="document.getElementById('marka_${n}').value='Açık / Markasız'"
+                <button type="button" data-marka-acik="marka_${n}"
                     class="text-[10px] bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 px-1.5 py-1.5 rounded border dark:border-slate-600 transition whitespace-nowrap" title="Açık / Markasız Yap">
                     Açık
                 </button>
@@ -521,11 +525,6 @@ function satirSil(n) {
         }
         satirSayisiniGuncelle();
     }
-}
-
-function escHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 // ── KATEGORİ DEĞİŞİNCE ALT KATEGORİLERİ DOLDUR ──
@@ -779,7 +778,7 @@ function satirDolaplariniGuncelle() {
     if (!currentDolaplar.length) return;
     document.querySelectorAll('[id^="cab_"]').forEach(sel => {
         const val = sel.value;
-        sel.innerHTML = currentDolaplar.map(d => `<option value="${d.id}" ${d.id === (val || currentGlobalCab) ? 'selected' : ''}>${d.name}</option>`).join('');
+        sel.innerHTML = currentDolaplar.map(d => `<option value="${escHtml(d.id)}" ${d.id === (val || currentGlobalCab) ? 'selected' : ''}>${escHtml(d.name)}</option>`).join('');
     });
 }
 
@@ -816,6 +815,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // Satır Ekle Butonları
     const btnSatirEkle = document.getElementById('btnSatirEkle');
     if (btnSatirEkle) btnSatirEkle.addEventListener('click', () => satirEkle());
+
+    document.querySelectorAll('[data-satir-ekle]').forEach(btn => {
+        btn.addEventListener('click', () => topluSatirEkle(Number(btn.dataset.satirEkle)));
+    });
+    document.getElementById('btnBoslariSil').addEventListener('click', bosSatirlariTemizle);
+    document.getElementById('btnBarkodKapat').addEventListener('click', barkodModalKapat);
 
     const btnHepsine = document.getElementById('btnHepsineUygula');
     if (btnHepsine) btnHepsine.addEventListener('click', hepsineUygula);
@@ -974,6 +979,6 @@ function barkodModalKapat() {
 }
 </script>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js" nonce="<?= $cspNonce ?>"></script>
+<script src="<?= varlik('assets/vendor/html5-qrcode.min.js') ?>"></script>
 </body>
 </html>

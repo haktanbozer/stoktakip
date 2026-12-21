@@ -1,28 +1,15 @@
-<IfModule mod_headers.c>
-    Header always unset Permissions-Policy
-    Header unset Permissions-Policy
-    Header set Permissions-Policy "camera=(self)"
-</IfModule>
 # ----------------------------------------------------------------------
-# 1. TEMEL SUNUCU AYARLARI VE HATA YÖNLENDİRMELERİ
+# 1. TEMEL SUNUCU AYARLARI
 # ----------------------------------------------------------------------
-
-# Dizin listelemeyi kapat (Klasör içeriği görünmesin)
 Options -Indexes
-
-# Varsayılan Karakter Seti
 AddDefaultCharset UTF-8
-
-# Sunucu Hata Sayfalarını Uygulamaya Yönlendir
-ErrorDocument 403 error.php
-ErrorDocument 404 index.php
 
 # ----------------------------------------------------------------------
 # 2. HASSAS DOSYALARA ERİŞİMİ ENGELLE
 # ----------------------------------------------------------------------
 
-# .env, .git, .htaccess, yedekler, SQL ve log uzantılarını dışarıya tamamen kilitle
-<FilesMatch "(^\.env|^\.git|^\.htaccess|composer\.(json|lock)|\.(sql|log|bak|config|ini|sh))$">
+# Nokta ile başlayan dosyalar (.env, .env.old, .htaccess ...), yedekler, loglar ve proje dosyaları
+<FilesMatch "(^\.|~$|^(composer|package)(-lock)?\.(json|lock)$|\.(sql|log|bak|old|orig|save|swp|dist|example|config|ini|sh|lock|md|csv|zip|tar|gz|rar|7z)$)">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -32,59 +19,79 @@ ErrorDocument 404 index.php
     </IfModule>
 </FilesMatch>
 
-# ----------------------------------------------------------------------
-# 3. URL YÖNLENDİRMELERİ (REWRITE ENGINE)
-# ----------------------------------------------------------------------
+# Yalnızca diğer PHP dosyalarının içinden çağrılan dosyalar
+<FilesMatch "^(cekirdek|db|migrations|header|sidebar)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
 
+# .git gibi gizli KLASÖRLERİN içindeki dosyalar (FilesMatch yalnızca dosya adına bakar, klasöre bakmaz)
+<IfModule mod_alias.c>
+    RedirectMatch 404 "/\.(?!well-known(/|$))"
+    RedirectMatch 404 "/(logs|sessions|PHPMailer|araclar)(/|$)"
+</IfModule>
+
+# ----------------------------------------------------------------------
+# 3. URL YÖNLENDİRMELERİ
+# ----------------------------------------------------------------------
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteBase /
 
-    # A. Hassas Klasörlere (logs ve sessions) Doğrudan Web Erişimini Engelle (403 Forbidden)
-    RewriteRule ^(logs|sessions)(/.*)?$ - [F,L,NC]
+    # A. Hassas klasörler (mod_alias kapalıysa ikinci katman)
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+    RewriteRule ^(logs|sessions|PHPMailer|araclar)(/|$) - [F,L,NC]
 
-    # B. HTTPS Zorunlu Yönlendirme (Canlı Sunucu İse 301 İle Yönlendir)
+    # B. HTTPS zorunlu yönlendirme (canlı sunucu)
     RewriteCond %{HTTPS} off
     RewriteCond %{HTTP_HOST} !=localhost
     RewriteCond %{REMOTE_ADDR} !=127.0.0.1
     RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # C. Bulunamayan sayfalar. Uygulamanın kurulu olduğu klasörden bağımsız çalışır.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ error.php?kod=404 [L]
 </IfModule>
 
 # ----------------------------------------------------------------------
-# 4. HTTP GÜVENLİK VE ARAMA MOTORU BAŞLIKLARI
+# 4. HTTP BAŞLIKLARI (diğer güvenlik başlıkları cekirdek.php içinde)
 # ----------------------------------------------------------------------
-
 <IfModule mod_headers.c>
-    # Arama motorlarının sistemi ve verileri indekslemesini kesin olarak engelle
+    # Barkod okuyucu için kamera izni
+    Header always unset Permissions-Policy
+    Header unset Permissions-Policy
+    Header set Permissions-Policy "camera=(self)"
+
+    # Arama motorları sistemi indekslemesin
     Header set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
-    
-    # MIME-sniffing saldırılarını engelle
     Header always set X-Content-Type-Options "nosniff"
+
+    # Service worker güncellemeleri hemen fark edilsin
+    <FilesMatch "^(sw\.js|manifest\.json|offline\.html)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
 </IfModule>
 
 # ----------------------------------------------------------------------
-# 5. PERFORMANS VE SIKIŞTIRMA (GZIP & ÖNBELLEK)
+# 5. PERFORMANS (GZIP & ÖNBELLEK)
 # ----------------------------------------------------------------------
-
-# Gzip Sıkıştırma (Metin ve kod dosyaları için)
 <IfModule mod_deflate.c>
-    AddOutputFilterByType DEFLATE text/plain text/html text/xml text/css application/xml application/javascript application/json image/svg+xml
+    AddOutputFilterByType DEFLATE text/plain text/html text/xml text/css application/xml application/javascript text/javascript application/json image/svg+xml
 </IfModule>
 
-# Tarayıcı Önbellekleme
+# Statik dosya adreslerinde ?v= sürüm numarası vardır; uzun önbellek güvenlidir
 <IfModule mod_expires.c>
     ExpiresActive On
-    ExpiresDefault "access plus 1 month"
-    
-    # Statik Varlıklar (CSS, JS, Resimler)
     ExpiresByType text/css "access plus 1 year"
     ExpiresByType application/javascript "access plus 1 year"
-    ExpiresByType image/jpg "access plus 1 year"
+    ExpiresByType text/javascript "access plus 1 year"
     ExpiresByType image/jpeg "access plus 1 year"
     ExpiresByType image/png "access plus 1 year"
     ExpiresByType image/webp "access plus 1 year"
     ExpiresByType image/svg+xml "access plus 1 year"
-    
-    # Dinamik HTML ve PHP sayfalarını önbelleğe alma
-    ExpiresByType text/html "access plus 0 seconds"
 </IfModule>

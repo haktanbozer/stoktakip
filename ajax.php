@@ -2,15 +2,10 @@
 // ajax.php - Frontend ile Arka Plan Haberleşmesi
 require 'db.php';
 
-// Oturum başlatılmamışsa başlat
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+girisKontrol();
 
-// girisKontrol fonksiyonu varsa çalıştır
-if (function_exists('girisKontrol')) {
-    girisKontrol(); 
-}
+// Bundan sonra oturuma yazılmaz; kilidi bırakarak paralel AJAX isteklerinin birbirini beklemesini önle
+session_write_close();
 
 // JSON formatında yanıt vereceğimizi belirtelim
 header('Content-Type: application/json; charset=utf-8');
@@ -98,7 +93,7 @@ try {
         $name        = trim($_POST['name'] ?? '');
         $category    = trim($_POST['category'] ?? '');
         $subCategory = trim($_POST['sub_category'] ?? '');
-        $unit        = trim($_POST['default_unit'] ?? 'Adet');
+        $unit        = birimDogrula($_POST['default_unit'] ?? 'Adet');
         $threshold   = (float)($_POST['min_threshold'] ?? 1.00);
 
         if (empty($name) || empty($category)) {
@@ -140,7 +135,16 @@ try {
                 $stmtFallback->execute([$altKategori, $altKategori]);
                 $tip = $stmtFallback->fetch(PDO::FETCH_ASSOC);
 
-                if ($tip) {
+                // Ürün tipi tablosuna yalnızca gerçekten tanımlı bir kategori yazılabilir
+                $stmtKat = $pdo->prepare("SELECT 1 FROM categories WHERE name = ? LIMIT 1");
+                $stmtKat->execute([$kategori]);
+                $kategoriTanimli = (bool)$stmtKat->fetchColumn();
+
+                if ($tip && !$kategoriTanimli) {
+                    // Olduğu gibi döndür
+                } elseif (!$tip && !$kategoriTanimli) {
+                    $tip = ['id' => '', 'name' => $altKategori, 'default_unit' => 'Adet', 'min_threshold' => 1.00];
+                } elseif ($tip) {
                     // Mevcut ürün tipinin kategorisini güncel kategoriye senkronize et
                     try {
                         $pdo->prepare("UPDATE product_types SET category = ? WHERE id = ?")->execute([$kategori, $tip['id']]);
@@ -308,7 +312,7 @@ try {
         $id = $_POST['id'] ?? '';
         // CSRF: GET veya POST'tan al (güvenlik için POST tercih edilir)
         $token = $_POST['csrf_token'] ?? '';
-        if (!isset($_SESSION['csrf_token']) || $token !== $_SESSION['csrf_token']) {
+        if (!csrfGecerliMi($token)) {
             echo json_encode(['success' => false, 'error' => 'Güvenlik hatası. Sayfayı yenileyin.']);
             exit;
         }
@@ -375,7 +379,7 @@ try {
         $id = $_POST['id'] ?? '';
         // CSRF: POST veya GET'ten al
         $token = $_POST['csrf_token'] ?? '';
-        if (!isset($_SESSION['csrf_token']) || $token !== $_SESSION['csrf_token']) {
+        if (!csrfGecerliMi($token)) {
             echo json_encode(['success' => false, 'error' => 'Güvenlik hatası. Sayfayı yenileyin.']);
             exit;
         }
@@ -526,10 +530,38 @@ try {
                 'new_source_qty' => $new_source_qty
             ]);
 
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            sistemLogla("Transfer PDO Hatası: " . $e->getMessage(), 'ERROR');
+            echo json_encode(['success' => false, 'error' => 'Transfer sırasında bir veritabanı hatası oluştu.']);
         } catch (Exception $e) {
             $pdo->rollBack();
             echo json_encode(['success' => false, 'error' => $e->getMessage()]);
         }
+        exit;
+    }
+
+    // 8. PDF RAPORU İÇİN ÜRÜN LİSTESİ (yalnızca "PDF İndir"e basılınca istenir)
+    elseif ($islem === 'rapor_urunler') {
+        $sql = "SELECT p.name, p.brand, p.category, p.quantity, p.unit, p.expiry_date, p.is_opened
+                FROM products p
+                LEFT JOIN cabinets c ON p.cabinet_id = c.id
+                LEFT JOIN rooms r ON c.room_id = r.id
+                LEFT JOIN locations l ON r.location_id = l.id
+                WHERE 1=1";
+        $params = [];
+        if (!empty($_SESSION['aktif_sehir_id'])) {
+            $sql .= " AND l.city_id = ?";
+            $params[] = $_SESSION['aktif_sehir_id'];
+        }
+        if (($_SESSION['role'] ?? '') !== 'ADMIN') {
+            $sql .= " AND l.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
+            $params[] = $_SESSION['user_id'];
+        }
+        $sql .= " ORDER BY (p.expiry_date IS NULL) ASC, p.expiry_date ASC, p.id ASC";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC), JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
 

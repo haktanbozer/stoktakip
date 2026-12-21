@@ -80,7 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $productType, $productTypeId,
             $_POST['category'],
             $_POST['sub_category'] ?? '', $_POST['quantity'],
-            $minQty, $_POST['unit'],
+            $minQty, birimDogrula($_POST['unit'] ?? ''),
 
             $cabId, $_POST['shelf_location'] ?? null,
             $_POST['purchase_date'],
@@ -91,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Loglama
         $stmtCab = $pdo->prepare("SELECT name FROM cabinets WHERE id = ?");
         $stmtCab->execute([$cabId]);
-        $dolapAdi = $stmtCab->fetchColumn() ?? 'Bilinmeyen Dolap';
+        $dolapAdi = $stmtCab->fetchColumn() ?: 'Bilinmeyen Dolap';
 
         auditLog('EKLEME', "{$_POST['name']} ({$_POST['quantity']} {$_POST['unit']}) sisteme eklendi. Dolap: $dolapAdi");
 
@@ -239,8 +239,8 @@ require 'header.php';
                     <input type="text" name="brand" id="marka"
                         placeholder="Örn: Sütaş, Duru, Tat..."
                         value="<?= htmlspecialchars($_POST['brand'] ?? '') ?>"
-                        class="flex-1 p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none dark:bg-slate-700 dark:border-slate-600 dark:text-white transition-colors">
-                    <button type="button" onclick="document.getElementById('marka').value='Açık / Markasız'"
+                        class="flex-1 min-w-0 p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none dark:bg-slate-700 dark:border-slate-600 dark:text-white transition-colors">
+                    <button type="button" data-marka-acik="marka"
                         class="text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 px-2 py-1 rounded border dark:border-slate-600 transition whitespace-nowrap">
                         Açık
                     </button>
@@ -349,9 +349,9 @@ function toggleOpenedDate() {
     }
 }
 
-let targetLocId = '<?= htmlspecialchars($_POST['location_id'] ?? '') ?>';
-let targetRoomId = '<?= htmlspecialchars($_POST['room_id'] ?? '') ?>';
-let targetCabId = '<?= htmlspecialchars($_POST['cabinet_id'] ?? '') ?>';
+let targetLocId = <?= jsVeri((string)($_POST['location_id'] ?? '')) ?>;
+let targetRoomId = <?= jsVeri((string)($_POST['room_id'] ?? '')) ?>;
+let targetCabId = <?= jsVeri((string)($_POST['cabinet_id'] ?? '')) ?>;
 
 document.addEventListener('DOMContentLoaded', () => { 
     const citySelect = document.getElementById('city');
@@ -755,7 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js" nonce="<?= $cspNonce ?>"></script>
+<script src="<?= varlik('assets/vendor/html5-qrcode.min.js') ?>"></script>
 <script nonce="<?= $cspNonce ?>">
 // ===== BARKOD OKUYUCU =====
 let html5QrCode = null;
@@ -793,7 +793,7 @@ function barkodModalAc() {
                     },
                     () => {}
                 ).catch(err => {
-                    document.getElementById('barkodSonucMetni').innerHTML = `<span class="text-red-500">Kamera Başlatılamadı: ${err}</span>`;
+                    document.getElementById('barkodSonucMetni').innerHTML = `<span class="text-red-500">Kamera Başlatılamadı: ${escHtml(err)}</span>`;
                 });
             } else {
                 document.getElementById('barkodSonucMetni').innerHTML = '<span class="text-red-500">Cihazda hiçbir kamera bulunamadı!</span>';
@@ -802,7 +802,7 @@ function barkodModalAc() {
             const errStr = (err && err.message) ? err.message : String(err);
             document.getElementById('barkodSonucMetni').innerHTML = `
                 <span class="text-red-500 font-bold block mb-1">Erişim Reddedildi!</span>
-                <span class="text-xs text-slate-500">Tarayıcı veya telefon ayarlarına girip kameraya İZİN VERMENİZ (Allow) gerekiyor.<br><br>Hata: ${errStr}</span>
+                <span class="text-xs text-slate-500">Tarayıcı veya telefon ayarlarına girip kameraya İZİN VERMENİZ (Allow) gerekiyor.<br><br>Hata: ${escHtml(errStr)}</span>
             `;
             console.warn('Kamera izin hatası:', err);
         });

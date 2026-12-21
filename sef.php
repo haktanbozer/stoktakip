@@ -114,8 +114,8 @@ Kurallar:
 ### Şefin Püf Noktası
 (Pratik bir pişirme veya saklama tüyosu)";
 
-        // Güncel Gemini 2.5 Flash API Uç Noktası
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" . urlencode($apiKey);
+        // Model .env içindeki GEMINI_MODEL ile değiştirilebilir. Anahtar URL yerine başlıkta gönderilir.
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode(envDeger('GEMINI_MODEL', 'gemini-2.5-flash')) . ":generateContent";
         
         $postData = [
             "contents" => [
@@ -132,18 +132,21 @@ Kurallar:
         ];
 
         $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json', 'x-goog-api-key: ' . $apiKey]);
         curl_setopt($ch, CURLOPT_POST, 1);
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($postData));
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 30);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
         
+        // Yanıt 30 sn sürebilir; bu sırada kullanıcının diğer sayfaları kilitlenmesin
+        session_write_close();
         $response = curl_exec($ch);
+        session_start();
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         
         if (curl_errno($ch)) {
-            $mesaj = "Bağlantı hatası: " . curl_error($ch);
+            $mesaj = "AI servisine bağlanılamadı. Lütfen daha sonra tekrar deneyin.";
             if (function_exists('sistemLogla')) sistemLogla("Gemini cURL Hatası: " . curl_error($ch), 'ERROR');
         } else {
             $result = json_decode($response, true);
@@ -256,7 +259,7 @@ require 'header.php';
                     <?php endif; ?>
                 </div>
                 
-                <form method="POST" onsubmit="document.getElementById('btnSubmit').innerHTML = '🍳 Şef Düşünüyor, Lütfen Bekleyin...'; document.getElementById('btnSubmit').classList.add('opacity-70', 'cursor-wait');">
+                <form method="POST" id="sefFormu">
                     <?php echo csrfAlaniniEkle(); ?>
                     <button id="btnSubmit" type="submit" name="oner" <?= empty($urunler) ? 'disabled' : '' ?> class="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white py-3 rounded-lg font-bold shadow-md shadow-indigo-500/20 transition transform hover:scale-[1.02] flex justify-center items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none">
                         ✨ Bana Yemek Öner
@@ -289,5 +292,12 @@ require 'header.php';
         </div>
     </div>
 </div>
+<script nonce="<?= $cspNonce ?>">
+document.getElementById('sefFormu').addEventListener('submit', () => {
+    const btn = document.getElementById('btnSubmit');
+    btn.textContent = '🍳 Şef Düşünüyor, Lütfen Bekleyin...';
+    btn.classList.add('opacity-70', 'cursor-wait');
+});
+</script>
 </body>
 </html>

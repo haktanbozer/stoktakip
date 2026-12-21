@@ -9,7 +9,7 @@ if (isset($_SESSION['user_id'])) {
     }
     // B9: remember_token'ı DB'den temizle — çıkış sonrası otomatik giriş engellenir
     try {
-        $pdo->prepare("UPDATE users SET remember_token = NULL WHERE id = ?")
+        $pdo->prepare("UPDATE users SET remember_token = NULL, remember_token_expires = NULL WHERE id = ?")
             ->execute([$_SESSION['user_id']]);
     } catch (Exception $e) { /* sessiz hata */ }
 }

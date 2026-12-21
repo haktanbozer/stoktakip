@@ -31,28 +31,14 @@ if (!isset($cspNonce)) {
     <meta property="og:description" content="Ev stok ve son kullanma tarihi yönetimi">
     <meta property="og:type" content="website">
 
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    
-    <!-- jQuery & DataTables -->
-    <!-- TODO: SRI hash'leri https://www.srihash.org/ üzerinden üret ve ekle -->
-    <script src="https://code.jquery.com/jquery-3.7.0.min.js" integrity="sha256-2Pmvv0kuTBOenSvLm6bvfBSSHrUJ+3A7x6P5Ebd07/g=" crossorigin="anonymous"></script>
-    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
-    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
-
-    <!-- SweetAlert2 -->
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-
-    <script nonce="<?= $cspNonce ?>">
-        tailwind.config = {
-            darkMode: 'class', 
-            theme: {
-                extend: {
-                    colors: {}
-                }
-            }
-        }
-    </script>
+    <!-- Kütüphaneler (yerel) -->
+    <script src="<?= varlik('assets/vendor/jquery.min.js') ?>"></script>
+    <?php if (!empty($sayfaDataTables)): ?>
+    <link rel="stylesheet" href="<?= varlik('assets/vendor/datatables/jquery.dataTables.min.css') ?>">
+    <script src="<?= varlik('assets/vendor/datatables/jquery.dataTables.min.js') ?>"></script>
+    <?php endif; ?>
+    <script src="<?= varlik('assets/vendor/sweetalert2.all.min.js') ?>"></script>
+    <script src="<?= varlik('assets/js/app.js') ?>"></script>
 
     <script nonce="<?= $cspNonce ?>">
         if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
@@ -101,6 +87,7 @@ if (!isset($cspNonce)) {
         }
         .dataTables_wrapper { padding: 10px; }
     </style>
+    <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
 </head>
 <body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-300 min-h-screen font-sans">
 
@@ -122,6 +109,7 @@ if (!isset($cspNonce)) {
             try {
                 global $pdo; 
                 if($pdo) {
+                    bildirimleriGerekirseGuncelle($pdo);
                     $sql = "SELECT n.*, 
                                    p.name as urun_adi,
                                    p.expiry_date,
@@ -277,7 +265,7 @@ if (!isset($cspNonce)) {
                                 
                                 <form method="POST" action="bildirim-oku.php" style="display:inline;margin:0">
                                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?? '' ?>">
-                                    <input type="hidden" name="id" value="<?= $notif['id'] ?>">
+                                    <input type="hidden" name="id" value="<?= htmlspecialchars($notif['id']) ?>">
                                     <button type="submit" class="absolute right-2 top-3 text-xs bg-slate-200 dark:bg-slate-600 hover:bg-blue-600 hover:text-white px-2 py-1 rounded transition" title="Okundu Olarak İşaretle">✓</button>
                                 </form>
                             </div>

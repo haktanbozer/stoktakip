@@ -12,9 +12,7 @@ $stmt->execute([$_SESSION['user_id']]);
 $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$user) {
-    session_destroy();
-    header("Location: login.php?msg=deleted");
-    exit;
+    oturumuDusur('deleted');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -57,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($yeni_sifre)) {
                     $hash = password_hash($yeni_sifre, PASSWORD_DEFAULT);
                     // Şifre değiştiğinde eski remember_token'ı güvenlik için sıfırla
-                    $sql = "UPDATE users SET email = ?, password = ?, remember_token = NULL WHERE id = ?";
+                    $sql = "UPDATE users SET email = ?, password = ?, remember_token = NULL, remember_token_expires = NULL WHERE id = ?";
                     $params = [$email, $hash, $_SESSION['user_id']];
                     $detay = "Kullanıcı şifresini ve profilini güncelledi.";
                 } else {
@@ -69,6 +67,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $update = $pdo->prepare($sql);
                 $update->execute($params);
                 $pdo->commit();
+                if (!empty($yeni_sifre)) {
+                    // Diğer cihazlardaki oturumlar düşer, bu oturum açık kalır
+                    $_SESSION['sifre_izi'] = sifreParmakIzi($hash);
+                }
                 
                 if (function_exists('auditLog')) {
                     auditLog('PROFİL', $detay);

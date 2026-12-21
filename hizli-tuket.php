@@ -24,17 +24,23 @@ include 'header.php';
         <div id="productList" class="flex flex-col gap-3">
             <!-- JS ile doldurulacak -->
         </div>
-        <button type="button" onclick="kamerayiTekrarAc()" class="mt-4 w-full bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-white px-4 py-2 rounded-lg text-sm font-bold transition">
+        <button type="button" class="btn-tekrar-ac mt-4 w-full bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-white px-4 py-2 rounded-lg text-sm font-bold transition">
             🔄 Başka Ürün Okut
         </button>
     </div>
 
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js" nonce="<?= $cspNonce ?>"></script>
+<script src="<?= varlik('assets/vendor/html5-qrcode.min.js') ?>"></script>
 <script nonce="<?= $cspNonce ?>">
 let html5QrCode = null;
 const csrfToken = "<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>";
+
+document.addEventListener('click', e => {
+    if (e.target.closest('.btn-tekrar-ac')) kamerayiTekrarAc();
+    const btn = e.target.closest('.btn-hizli-tuket');
+    if (btn) hizliTuket(btn.dataset.id, btn.dataset.birim);
+});
 
 document.addEventListener('DOMContentLoaded', () => {
     baslatKamera();
@@ -123,7 +129,7 @@ async function stokSorgula(barkod) {
                     : '';
 
                 list.innerHTML += `
-                    <div class="bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 shadow-sm ${urun.is_opened == 1 ? 'border-l-4 border-l-amber-500' : ''}" id="urun_satir_${urun.id}">
+                    <div class="bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 shadow-sm ${urun.is_opened == 1 ? 'border-l-4 border-l-amber-500' : ''}" id="urun_satir_${escHtml(urun.id)}">
                         <div class="space-y-1">
                             <div class="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-1.5 flex-wrap">
                                 ${cinsiMetni}
@@ -137,7 +143,7 @@ async function stokSorgula(barkod) {
                             <div class="text-[10px] text-slate-500 dark:text-slate-400">📍 ${konum}</div>
                             <div class="text-[10px] text-slate-500 dark:text-slate-400">Mevcut: <strong class="text-blue-600 dark:text-blue-400">${parseFloat(urun.quantity)} ${escHtml(urun.unit)}</strong></div>
                         </div>
-                        <button type="button" onclick="hizliTuket('${urun.id}', '${escHtml(urun.unit)}')" class="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
+                        <button type="button" data-id="${escHtml(urun.id)}" data-birim="${escHtml(urun.unit)}" class="btn-hizli-tuket bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
                             🗑️ Tüket (-1)
                         </button>
                     </div>
@@ -146,7 +152,7 @@ async function stokSorgula(barkod) {
         } else {
             document.getElementById('statusText').innerHTML = `
                 <span class="text-amber-600 dark:text-amber-400 block mb-2">⚠️ Bu barkoda sahip stokta ürün bulunamadı.</span>
-                <button type="button" onclick="kamerayiTekrarAc()" class="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white px-4 py-1.5 rounded-lg text-xs font-bold">Tekrar Dene</button>
+                <button type="button" class="btn-tekrar-ac bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white px-4 py-1.5 rounded-lg text-xs font-bold">Tekrar Dene</button>
             `;
         }
     } catch (e) {

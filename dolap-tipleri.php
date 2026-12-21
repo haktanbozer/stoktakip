@@ -219,7 +219,7 @@ require 'header.php';
                             ✏️ Düzenle
                         </a>
                         <?php if(!$isProtected): ?>
-                        <form method="POST" onsubmit="return confirm('<?= htmlspecialchars($t['name']) ?> tipini silmek istediğinize emin misiniz?')" class="flex-1 sm:flex-none">
+                        <form method="POST" data-onay="<?= htmlspecialchars($t['name']) ?> tipini silmek istediğinize emin misiniz?" class="flex-1 sm:flex-none">
                             <?php echo csrfAlaniniEkle(); ?>
                             <input type="hidden" name="sil" value="<?= htmlspecialchars($t['name']) ?>">
                             <button class="w-full bg-slate-50 hover:bg-red-50 dark:bg-slate-700 dark:hover:bg-red-900/30 text-red-500 dark:text-red-400 px-3 py-1.5 rounded text-sm font-medium transition border border-slate-200 dark:border-slate-600">

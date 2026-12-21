@@ -1,0 +1,110 @@
+<?php
+// migrations.php - Şema güncellemeleri
+// Yapılan sürüm veritabanındaki app_meta tablosunda tutulur; her sürüm YALNIZCA BİR KEZ çalışır.
+// Yeni bir değişiklik eklerken: SEMA_SURUMU'nu (db.php) artırın ve aşağıya yeni bir "if ($surum < N)" bloğu ekleyin.
+
+function kolonVarMi(PDO $pdo, $tablo, $kolon) {
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?");
+    $stmt->execute([$tablo, $kolon]);
+    return $stmt->fetchColumn() > 0;
+}
+
+// Başarısız olursa uygulamayı durdurmayan adımlar (loglanır)
+function migrasyonDene(PDO $pdo, $sql) {
+    try {
+        $pdo->exec($sql);
+    } catch (PDOException $e) {
+        sistemLogla("Migration adımı atlandı: " . $e->getMessage(), 'WARNING');
+    }
+}
+
+function migrasyonlariCalistir(PDO $pdo) {
+    // Aynı anda gelen istekler migration'ı iki kez çalıştırmasın
+    $pdo->query("SELECT GET_LOCK('stok_takip_migrasyon', 30)")->fetchColumn();
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `app_meta` (
+            `anahtar` VARCHAR(50)  NOT NULL,
+            `deger`   VARCHAR(255) NOT NULL,
+            PRIMARY KEY (`anahtar`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+        $surum = (int)$pdo->query("SELECT deger FROM app_meta WHERE anahtar = 'sema_surumu'")->fetchColumn();
+
+        if ($surum < 1) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS login_attempts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ip_address VARCHAR(45) NOT NULL,
+                username VARCHAR(100) NOT NULL,
+                attempts INT DEFAULT 1,
+                locked_until DATETIME NULL,
+                last_attempt DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY ip_user_unique (ip_address, username)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+            // Kritik eşiğin paket değil CİNS bazında tutulduğu tablo
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `product_types` (
+                `id`            VARCHAR(30)   NOT NULL,
+                `name`          VARCHAR(100)  NOT NULL,
+                `category`      VARCHAR(100)  NOT NULL DEFAULT '',
+                `sub_category`  VARCHAR(100)  NOT NULL DEFAULT '',
+                `default_unit`  VARCHAR(30)   NOT NULL DEFAULT 'Adet',
+                `min_threshold` DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+                `created_at`    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uq_product_type_name` (`name`, `category`, `sub_category`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            if (!kolonVarMi($pdo, 'products', 'product_type_id')) {
+                $pdo->exec("ALTER TABLE `products`
+                    ADD COLUMN `product_type_id` VARCHAR(30) NULL DEFAULT NULL AFTER `product_type`,
+                    ADD INDEX `idx_product_type_id` (`product_type_id`)");
+            }
+            $pdo->exec("UPDATE `products` SET `product_type` = `sub_category` WHERE (`product_type` IS NULL OR `product_type` = '') AND `sub_category` != ''");
+            $pdo->exec("ALTER TABLE `notifications` MODIFY COLUMN `days_remaining` INT(11) NULL DEFAULT NULL");
+
+            // Çift oluşmuş ürün tipleri ve eski kategori adları
+            migrasyonDene($pdo, "UPDATE `products` SET `product_type_id` = 'pt_6abfbbccadce9' WHERE `product_type_id` = 'pt_6abfeb9ebd240'");
+            migrasyonDene($pdo, "UPDATE `products` SET `product_type_id` = 'pt_6abfbbccae02a' WHERE `product_type_id` = 'pt_6abfebea56933'");
+            migrasyonDene($pdo, "DELETE FROM `product_types` WHERE `id` IN ('pt_6abfeb9ebd240', 'pt_6abfebea56933')");
+            foreach ([
+                'Kişisel Bakım & Kozmetik' => 'Kişisel Bakım ve Kozmetik',
+                'Et & Tavuk & Balık'       => 'Et/Tavuk/Balık',
+                'Fırın & Pastacılık'       => 'Fırın ve Pastacılık',
+                'Ev Gereçleri & Sarf'      => 'Ev Gereçleri ve Sarf',
+                'Diyet & Fit Yaşam'        => 'Diyet ve Fit Yaşam',
+            ] as $eski => $yeni) {
+                migrasyonDene($pdo, "UPDATE `product_types` SET `category` = " . $pdo->quote($yeni) . " WHERE `category` = " . $pdo->quote($eski));
+            }
+            // NOT: Tüm birim ve eşikleri "Adet / 1.00" yapan eski v3 ve v6 adımları bilerek kaldırıldı.
+            // Her yeni oturumda çalışıp kullanıcının ayarlarını siliyordu. Aynı işlem gerektiğinde
+            // Kategoriler > "Tümünü Akıllı Optimize Et" düğmesiyle elle yapılabilir.
+
+            // "Beni hatırla" anahtarına sunucu tarafında son kullanma tarihi
+            if (!kolonVarMi($pdo, 'users', 'remember_token_expires')) {
+                $pdo->exec("ALTER TABLE `users` ADD COLUMN `remember_token_expires` DATETIME NULL DEFAULT NULL AFTER `remember_token`");
+                $pdo->exec("UPDATE `users` SET `remember_token_expires` = DATE_ADD(NOW(), INTERVAL 30 DAY) WHERE `remember_token` IS NOT NULL");
+            }
+
+            // Kullanıcı silinince eklediği ürünlerin de silinmesine yol açan CASCADE kuralını kaldır
+            $fk = $pdo->query("SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'products'
+                  AND REFERENCED_TABLE_NAME = 'users' AND DELETE_RULE = 'CASCADE'")->fetchColumn();
+            if ($fk) {
+                migrasyonDene($pdo, "ALTER TABLE `products` DROP FOREIGN KEY `" . str_replace('`', '``', $fk) . "`");
+                migrasyonDene($pdo, "ALTER TABLE `products` ADD CONSTRAINT `fk_products_user` FOREIGN KEY (`added_by_user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT");
+            }
+
+            // Liste ve analiz ekranlarının kullandığı indeksler
+            migrasyonDene($pdo, "ALTER TABLE `notifications` ADD INDEX `idx_urun_okundu` (`product_id`, `is_read`)");
+            migrasyonDene($pdo, "ALTER TABLE `consumption_history` ADD INDEX `idx_consumed_at` (`consumed_at`)");
+            migrasyonDene($pdo, "ALTER TABLE `audit_logs` ADD INDEX `idx_created_at` (`created_at`)");
+            migrasyonDene($pdo, "ALTER TABLE `users` ADD INDEX `idx_remember_token` (`remember_token`)");
+
+            $pdo->exec("INSERT INTO app_meta (anahtar, deger) VALUES ('bildirim_son', '0') ON DUPLICATE KEY UPDATE deger = '0'");
+            $pdo->exec("INSERT INTO app_meta (anahtar, deger) VALUES ('sema_surumu', '1') ON DUPLICATE KEY UPDATE deger = '1'");
+        }
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
+    }
+}

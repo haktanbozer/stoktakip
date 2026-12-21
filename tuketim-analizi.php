@@ -145,10 +145,10 @@ require 'header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td class="p-3 text-center text-slate-600 dark:text-slate-300 font-mono">
-                                    <?= $t['dcr'] ?> <?= $t['unit'] ?>/gün
+                                    <?= $t['dcr'] ?> <?= htmlspecialchars($t['unit']) ?>/gün
                                 </td>
                                 <td class="p-3 text-center text-slate-600 dark:text-slate-300 font-bold">
-                                    <?= (float)$t['quantity'] ?> <?= $t['unit'] ?>
+                                    <?= (float)$t['quantity'] ?> <?= htmlspecialchars($t['unit']) ?>
                                 </td>
                                 <td class="p-3 text-slate-700 dark:text-slate-200 font-medium">
                                     <?= ($t['status'] === 'depleted') ? '<span class="text-red-600 font-bold">Tükendi</span>' : date('d.m.Y', strtotime($t['run_out_date'])) ?>

@@ -94,9 +94,8 @@ $aktifSehirId = $_SESSION['aktif_sehir_id'] ?? null;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Konum Seç - StokTakip</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
     <script nonce="<?= $cspNonce ?>">
-        tailwind.config = { darkMode: 'class' };
         if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
             document.documentElement.classList.add('dark');
         } else {

@@ -172,7 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $katAdi      = trim($_POST['tip_kategori'] ?? '');
         $altKatAdi   = trim($_POST['tip_alt_kategori'] ?? '');
         $tipAdi      = !empty($_POST['tip_adi']) ? trim($_POST['tip_adi']) : $altKatAdi;
-        $varsayBirim = trim($_POST['tip_birim'] ?? 'Adet');
+        $varsayBirim = birimDogrula($_POST['tip_birim'] ?? 'Adet');
         $esik        = (float)($_POST['tip_esik'] ?? 1.00);
 
         if (empty($altKatAdi) || empty($katAdi)) {
@@ -199,7 +199,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (isset($_POST['urun_tipi_guncelle'])) {
         $tipId = $_POST['tip_id'];
         $esik  = (float)$_POST['guncel_esik'];
-        $birim = trim($_POST['guncel_birim']);
+        $birim = birimDogrula($_POST['guncel_birim'] ?? 'Adet');
 
         $upd = $pdo->prepare("UPDATE product_types SET min_threshold = ?, default_unit = ? WHERE id = ?");
         $upd->execute([$esik, $birim, $tipId]);
@@ -250,7 +250,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $mesajTuru = 'success';
         } catch (Exception $e) {
             $pdo->rollBack();
-            $mesaj = "Optimizasyon sırasında hata oluştu: " . $e->getMessage();
+            $mesaj = "Optimizasyon sırasında bir hata oluştu.";
+            sistemLogla("Optimizasyon hatası: " . $e->getMessage(), 'ERROR');
             $mesajTuru = 'error';
         }
     }
@@ -454,7 +455,7 @@ require 'header.php';
                         Alt kategorileriniz için (örn: Bulaşık Deterjanı, Kaşar Peyniri, Siyez Bulguru) evde bulunması gereken minimum kritik stok seviyesini ve birimini buradan yönetebilirsiniz.
                     </p>
                 </div>
-                <form method="POST" onsubmit="return confirm('Tüm 254 alt kategorinin birimleri (Adet, Paket, Kg, Litre) ve kritik stok eşikleri ev/kiler düzenine göre otomatik optimize edilsin mi?')" class="shrink-0">
+                <form method="POST" data-onay="Et/Tavuk/Balık hariç TÜM alt kategori ve ürünlerin birimi Adet, kritik eşiği 1 yapılacak. Elle girdiğiniz eşikler silinir. Devam edilsin mi?" class="shrink-0">
                     <?php echo csrfAlaniniEkle(); ?>
                     <button type="submit" name="tumunu_akilli_optimize_et" value="1" class="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-md shadow-emerald-500/20 transition flex items-center gap-2 cursor-pointer">
                         ⚡ Tümünü Akıllı Optimize Et

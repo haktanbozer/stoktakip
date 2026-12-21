@@ -90,6 +90,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                         // Sütun formatı algılama: Yeni formatta 10+ sütun vardır (Ürün Tipi 2. sütundadır)
                         $isNewFormat = count($header) >= 10;
 
+                        // Hazır sorgular döngü dışında; tek transaction ile hem hızlı hem yarım kalmayan yükleme
+                        $stmtTip = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
+                        $stmtUrun = $pdo->prepare("INSERT INTO products
+                            (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
+                             cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
+                        $tipIndeksi = [];
+                        foreach ($mevcutTipler as $mt) {
+                            $tipIndeksi += [mb_strtolower($mt['name'], 'UTF-8') => $mt];
+                        }
+                        $pdo->beginTransaction();
+
                         $satirNo = 1;
                         while (($data = fgetcsv($handle, 65536, ";")) !== FALSE) {
                             $satirNo++;
@@ -136,29 +148,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                             // Ürün tipi eşleştirme / otomatik oluşturma
                             $pTypeId = null;
                             if (!empty($pType)) {
-                                foreach ($mevcutTipler as $mt) {
-                                    if (mb_strtolower($mt['name'], 'UTF-8') === mb_strtolower($pType, 'UTF-8')) {
-                                        $pTypeId = $mt['id'];
-                                        $minQty  = (float)$mt['min_threshold'];
-                                        break;
-                                    }
-                                }
-                                if (!$pTypeId) {
+                                $tipAnahtari = mb_strtolower($pType, 'UTF-8');
+                                if (isset($tipIndeksi[$tipAnahtari])) {
+                                    $pTypeId = $tipIndeksi[$tipAnahtari]['id'];
+                                    $minQty  = (float)$tipIndeksi[$tipAnahtari]['min_threshold'];
+                                } else {
                                     $pTypeId = 'pt_' . uniqid();
-                                    $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)")
-                                        ->execute([$pTypeId, $pType, $kategori, $altKat, $birim, $minQty]);
-                                    $mevcutTipler[] = ['id' => $pTypeId, 'name' => $pType, 'min_threshold' => $minQty];
+                                    $stmtTip->execute([$pTypeId, $pType, $kategori, $altKat, $birim, $minQty]);
+                                    $tipIndeksi[$tipAnahtari] = ['id' => $pTypeId, 'name' => $pType, 'min_threshold' => $minQty];
                                 }
                             }
 
                             try {
                                 $id = uniqid('prod_');
-                                $stmt = $pdo->prepare("INSERT INTO products
-                                    (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
-                                     cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-                                $stmt->execute([
-                                    $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: null, $pTypeId, $kategori, $altKat, $miktar, $minQty, $birim,
+                                $stmtUrun->execute([
+                                    $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: ($altKat ?: null), $pTypeId, $kategori, $altKat, $miktar, $minQty, $birim,
                                     $cabId, date('Y-m-d'), $skt, $_SESSION['user_id']
                                 ]);
                                 $sonuc['basarili']++;
@@ -167,6 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                                 $sonuc['hatalar'][] = "Satır $satirNo ($ad): Veritabanı hatası.";
                             }
                         }
+                        $pdo->commit();
                         fclose($handle);
 
                         if (function_exists('auditLog') && $sonuc['basarili'] > 0) {
@@ -241,7 +246,7 @@ require 'header.php';
                     <div class="grid grid-cols-2 gap-3 mb-3">
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Şehir</label>
-                            <select id="g_city" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalMekanYukle()">
+                            <select id="g_city" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                                 <option value="">Seçiniz</option>
                                 <?php foreach ($sehirler as $s): ?>
                                     <option value="<?= $s['id'] ?>" <?= ($aktifSehirId == $s['id']) ? 'selected' : '' ?>><?= htmlspecialchars($s['name']) ?></option>
@@ -250,13 +255,13 @@ require 'header.php';
                         </div>
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Mekan</label>
-                            <select id="g_loc" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalOdaYukle()" disabled>
+                            <select id="g_loc" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" disabled>
                                 <option value="">Önce şehir</option>
                             </select>
                         </div>
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Oda</label>
-                            <select id="g_room" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalDolapYukle()" disabled>
+                            <select id="g_room" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" disabled>
                                 <option value="">Önce mekan</option>
                             </select>
                         </div>
@@ -304,7 +309,7 @@ async function globalMekanYukle() {
 
     const data = await fetch(`ajax.php?islem=get_mekanlar&id=${cityId}`).then(r => r.json()).catch(() => []);
     locSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => locSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
+    data.forEach(d => locSel.innerHTML += `<option value="${escHtml(d.id)}">${escHtml(d.name)}</option>`);
     locSel.disabled = false;
 }
 
@@ -318,7 +323,7 @@ async function globalOdaYukle() {
 
     const data = await fetch(`ajax.php?islem=get_odalar&id=${locId}`).then(r => r.json()).catch(() => []);
     roomSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => roomSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
+    data.forEach(d => roomSel.innerHTML += `<option value="${escHtml(d.id)}">${escHtml(d.name)}</option>`);
     roomSel.disabled = false;
 }
 
@@ -331,11 +336,14 @@ async function globalDolapYukle() {
 
     const data = await fetch(`ajax.php?islem=get_dolaplar&id=${roomId}`).then(r => r.json()).catch(() => []);
     cabSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => cabSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
+    data.forEach(d => cabSel.innerHTML += `<option value="${escHtml(d.id)}">${escHtml(d.name)}</option>`);
     cabSel.disabled = false;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('g_city').addEventListener('change', globalMekanYukle);
+    document.getElementById('g_loc').addEventListener('change', globalOdaYukle);
+    document.getElementById('g_room').addEventListener('change', globalDolapYukle);
     if (document.getElementById('g_city').value) globalMekanYukle();
 });
 </script>

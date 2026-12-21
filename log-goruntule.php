@@ -142,7 +142,7 @@ require 'header.php';
                                 <span class="<?= $aktif ? 'opacity-70' : 'text-slate-400' ?> font-normal"><?= $boyut ?></span>
                             </a>
                             <!-- Silme Formu -->
-                            <form method="POST" onsubmit="return confirm('Bu log dosyasını silmek istediğinize emin misiniz?')">
+                            <form method="POST" data-onay="Bu log dosyasını silmek istediğinize emin misiniz?">
                                 <?php echo csrfAlaniniEkle(); ?>
                                 <input type="hidden" name="sil_log" value="<?= htmlspecialchars($dosya) ?>">
                                 <button type="submit" class="text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 p-1 rounded transition" title="Bu Logu Sil">
@@ -175,7 +175,7 @@ require 'header.php';
                     <!-- Filtre -->
                     <form method="GET" class="flex gap-2 items-center">
                         <input type="hidden" name="dosya" value="<?= htmlspecialchars($secilenDosya) ?>">
-                        <select name="filtre" onchange="this.form.submit()"
+                        <select name="filtre" data-otomatik-gonder
                                 class="text-xs border rounded-lg px-2 py-1.5 dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                             <option value="" <?= empty($filtre) ? 'selected' : '' ?>>Tümü</option>
                             <option value="CRITICAL" <?= $filtre === 'CRITICAL' ? 'selected' : '' ?>>🔴 CRITICAL</option>

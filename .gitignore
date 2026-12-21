@@ -1,0 +1,16 @@
+# Sırlar ve kuruluma özel dosyalar
+.env
+.env.*
+!.env.example
+installed.lock
+
+# Çalışma zamanı verileri
+/logs/
+/sessions/
+
+# Yedekler ve araçlar
+*.sql
+*.log
+*.bak
+node_modules/
+.DS_Store

@@ -28,7 +28,8 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
 }
 
 // 1. TÜM ÜRÜNLERİ ÇEK
-$sql = "SELECT p.*, l.name as loc_name, r.name as room_name, c.name as cab_name 
+$sql = "SELECT p.id, p.name, p.brand, p.category, p.quantity, p.min_quantity, p.unit, p.product_type_id,
+               p.purchase_date, p.expiry_date, l.name as loc_name, r.name as room_name, c.name as cab_name 
         FROM products p $joinSQL $whereSQL 
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 
@@ -320,17 +321,14 @@ require 'header.php';
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+<script src="<?= varlik('assets/vendor/chart.umd.min.js') ?>"></script>
 
 <script nonce="<?= $cspNonce ?>">
-const catData   = <?= json_encode($catStats) ?>;
-const ageData   = <?= json_encode($yasGruplari) ?>;
-const odaData   = <?= json_encode($odaVerileri) ?>;
-const dolapData = <?= json_encode($dolapVerileri) ?>;
-const pdfData   = <?= json_encode($tumUrunler) ?>;
-const stats     = { total: <?= (int)$toplamUrun ?>, risk: <?= json_encode($riskStats) ?> };
+const catData   = <?= jsVeri($catStats) ?>;
+const ageData   = <?= jsVeri($yasGruplari) ?>;
+const odaData   = <?= jsVeri($odaVerileri) ?>;
+const dolapData = <?= jsVeri($dolapVerileri) ?>;
+const stats     = { total: <?= (int)$toplamUrun ?>, risk: <?= jsVeri($riskStats) ?> };
 
 const isDark = document.documentElement.classList.contains('dark');
 Chart.defaults.color       = isDark ? '#cbd5f5' : '#64748b';
@@ -425,11 +423,11 @@ function tr(str) {
     return str.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
 }
 
-function generatePDF() {
+function generatePDF(urunler) {
     const { jsPDF } = window.jspdf;
     const doc          = new jsPDF();
     const today        = new Date().toLocaleDateString('tr-TR');
-    const locationName = "<?= addslashes($_SESSION['aktif_sehir_ad'] ?? 'Tüm Lokasyonlar') ?>";
+    const locationName = <?= jsVeri($_SESSION['aktif_sehir_ad'] ?? 'Tüm Lokasyonlar') ?>;
 
     doc.setFontSize(20);
     doc.setTextColor(41,128,185);
@@ -473,7 +471,7 @@ function generatePDF() {
     doc.setTextColor(0);
     doc.text(tr("2. Ürün Listesi"), 14, finalY);
 
-    const productRows = pdfData.map(p => {
+    const productRows = urunler.map(p => {
         let sktStr   = "-";
         let kalanStr = tr("Süresiz");
 
@@ -513,7 +511,7 @@ function generatePDF() {
     doc.save(`StokTakip_Rapor_${new Date().toISOString().slice(0,10)}.pdf`);
 }
 
-document.getElementById('pdfCard')?.addEventListener('click', generatePDF);
+document.getElementById('pdfCard')?.addEventListener('click', () => pdfRaporu(generatePDF));
 </script>
 </body>
 </html>

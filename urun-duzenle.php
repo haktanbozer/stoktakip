@@ -35,6 +35,10 @@ if (isset($_SESSION['aktif_sehir_id'])) {
     $stmt =$pdo->prepare("SELECT * FROM cities WHERE id = ? ORDER BY name ASC");
     $stmt->execute([$_SESSION['aktif_sehir_id']]);
     $sehirler =$stmt->fetchAll();
+} elseif (($_SESSION['role'] ?? '') !== 'ADMIN') {
+    $stmt = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
+    $stmt->execute([$_SESSION['user_id']]);
+    $sehirler = $stmt->fetchAll();
 } else {
     $sehirler =$pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
 }
@@ -149,7 +153,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $productType, $productTypeId,
             $_POST['category'], 
             $_POST['sub_category'] ?? '', $_POST['quantity'], 
-            $minQty, $_POST['unit'], 
+            $minQty, birimDogrula($_POST['unit'] ?? ''), 
             $newCabId, $_POST['shelf_location'] ?? null, 
             $_POST['purchase_date'], 
             $expiryDate, $isOpened,
@@ -201,7 +205,7 @@ require 'header.php';
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                         Şehir <span class="text-rose-500 font-bold">*</span>
                     </label>
-                    <select id="city" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="fetchMekanlar()">
+                    <select id="city" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                         <?php foreach($sehirler as$s): ?>
                             <option value="<?= $s['id'] ?>" <?= $s['id']==$seciliSehir ? 'selected' : '' ?>><?= htmlspecialchars($s['name']) ?></option>
                         <?php endforeach; ?>
@@ -212,7 +216,7 @@ require 'header.php';
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                         Mekan <span class="text-rose-500 font-bold">*</span>
                     </label>
-                    <select id="location" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="fetchOdalar()">
+                    <select id="location" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                         <option value="">Seçiniz...</option>
                         <?php foreach($mekanlar as$m): ?>
                             <option value="<?= $m['id'] ?>" <?= $m['id']==$urun['location_id'] ? 'selected' : '' ?>><?= htmlspecialchars($m['name']) ?></option>
@@ -224,7 +228,7 @@ require 'header.php';
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                         Oda <span class="text-rose-500 font-bold">*</span>
                     </label>
-                    <select id="room" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="fetchDolaplar()">
+                    <select id="room" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                         <option value="">Seçiniz...</option>
                         <?php foreach($odalar as$o): ?>
                             <option value="<?= $o['id'] ?>" <?= $o['id']==$urun['room_id'] ? 'selected' : '' ?>><?= htmlspecialchars($o['name']) ?></option>
@@ -236,7 +240,7 @@ require 'header.php';
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                         Dolap <span class="text-rose-500 font-bold">*</span>
                     </label>
-                    <select name="cabinet_id" id="cabinet" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="checkCabinetType()">
+                    <select name="cabinet_id" id="cabinet" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                         <option value="">Seçiniz...</option>
                         <?php foreach($dolaplar as$c): ?>
                             <option value="<?= $c['id'] ?>" <?= $c['id']==$urun['cabinet_id'] ? 'selected' : '' ?>><?= htmlspecialchars($c['name']) ?></option>
@@ -248,7 +252,7 @@ require 'header.php';
             <div id="shelf_container" class="mt-4 <?= empty($urun['shelf_location']) ? 'hidden' : '' ?>">
                 <label class="block text-xs font-bold text-green-600 dark:text-green-400 mb-1">Raf / Bölüm</label>
                 <select name="shelf_location" id="shelf_location" class="w-full p-2 border rounded bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-800 dark:text-green-300">
-                    <option value="<?= htmlspecialchars($urun['shelf_location']) ?>" selected><?= htmlspecialchars($urun['shelf_location']) ?></option>
+                    <option value="<?= htmlspecialchars($urun['shelf_location'] ?? '') ?>" selected><?= htmlspecialchars($urun['shelf_location'] ?? '') ?></option>
                 </select>
             </div>
         </div>
@@ -257,7 +261,7 @@ require 'header.php';
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Kategori</label>
-                <select name="category" id="category" required class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="fetchSubCategories()">
+                <select name="category" id="category" required class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                     <?php foreach($kategoriler as $k): ?>
                         <option value="<?= htmlspecialchars($k['name']) ?>" <?= $k['name']==$urun['category'] ? 'selected' : '' ?>><?= htmlspecialchars($k['name']) ?></option>
                     <?php endforeach; ?>
@@ -265,7 +269,7 @@ require 'header.php';
             </div>
             <div>
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Alt Kategori</label>
-                <select name="sub_category" id="sub_category" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="onAltKategoriSecildi()">
+                <select name="sub_category" id="sub_category" class="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                     <?php foreach($altKategoriler as $a): ?>
                         <option value="<?= htmlspecialchars($a) ?>" <?= $a==$urun['sub_category'] ? 'selected' : '' ?>><?= htmlspecialchars($a) ?></option>
                     <?php endforeach; ?>
@@ -286,8 +290,8 @@ require 'header.php';
                 <div class="flex gap-2">
                     <input type="text" name="brand" id="marka" value="<?= htmlspecialchars($urun['brand'] ?? '') ?>"
                         placeholder="Örn: Sütaş, Duru, Tat..."
-                        class="flex-1 p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
-                    <button type="button" onclick="document.getElementById('marka').value='Açık / Markasız'"
+                        class="flex-1 min-w-0 p-2 border rounded dark:bg-slate-700 dark:border-slate-600 dark:text-white">
+                    <button type="button" data-marka-acik="marka"
                         class="text-xs bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 px-2 py-1 rounded border dark:border-slate-600 transition whitespace-nowrap">
                         Açık
                     </button>
@@ -333,7 +337,7 @@ require 'header.php';
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Son Kullanma Tarihi</label>
                 <input type="date" name="expiry_date" id="expiry_date" value="<?= $urun['expiry_date'] ?>" class="w-full p-2 border rounded border-red-200 bg-red-50 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-300 disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-slate-800" <?= empty($urun['expiry_date']) ? 'disabled' : '' ?>>
                 <label class="flex items-center gap-2 mt-2 cursor-pointer">
-                    <input type="checkbox" id="no_skt" class="w-4 h-4 text-blue-600 dark:bg-slate-700 dark:border-slate-600" onchange="toggleSKT()" <?= empty($urun['expiry_date']) ? 'checked' : '' ?>>
+                    <input type="checkbox" id="no_skt" class="w-4 h-4 text-blue-600 dark:bg-slate-700 dark:border-slate-600" <?= empty($urun['expiry_date']) ? 'checked' : '' ?>>
                     <span class="text-xs text-slate-500 dark:text-slate-400 font-bold">SKT Yok</span>
                 </label>
             </div>
@@ -341,7 +345,7 @@ require 'header.php';
             <div>
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Paket Durumu</label>
                 <label class="flex items-center gap-2 mt-2 cursor-pointer">
-                    <input type="checkbox" name="is_opened" id="is_opened" value="1" class="w-4 h-4 text-amber-600 dark:bg-slate-700 dark:border-slate-600" onchange="toggleOpenedDate()" <?= !empty($urun['is_opened']) ? 'checked' : '' ?>>
+                    <input type="checkbox" name="is_opened" id="is_opened" value="1" class="w-4 h-4 text-amber-600 dark:bg-slate-700 dark:border-slate-600" <?= !empty($urun['is_opened']) ? 'checked' : '' ?>>
                     <span class="text-xs text-amber-600 dark:text-amber-400 font-bold">⚠️ Paket Açıldı</span>
                 </label>
                 <div id="opened_date_container" class="mt-2 <?= empty($urun['is_opened']) ? 'hidden' : '' ?>">
@@ -359,7 +363,13 @@ require 'header.php';
 
 <script nonce="<?= $cspNonce ?>">
 document.addEventListener('DOMContentLoaded', () => { 
-    const currentShelf = '<?= htmlspecialchars($urun['shelf_location'] ?? '') ?>';
+    const olaylar = {
+        city: fetchMekanlar, location: fetchOdalar, room: fetchDolaplar, cabinet: () => checkCabinetType(),
+        category: fetchSubCategories, sub_category: onAltKategoriSecildi, no_skt: toggleSKT, is_opened: toggleOpenedDate
+    };
+    Object.entries(olaylar).forEach(([id, fn]) => document.getElementById(id).addEventListener('change', () => fn()));
+
+    const currentShelf = <?= jsVeri((string)($urun['shelf_location'] ?? '')) ?>;
     if(document.getElementById('cabinet').value) {
         checkCabinetType(currentShelf);
     }
@@ -387,7 +397,7 @@ function toggleOpenedDate() {
 }
 
 async function fetchData(action, param = '') { 
-    const p = action === 'get_alt_kategoriler' ? `name=${param}` : `id=${param}`; 
+    const p = action === 'get_alt_kategoriler' ? `name=${encodeURIComponent(param)}` : `id=${encodeURIComponent(param)}`; 
     try {
         const res = await fetch(`ajax.php?islem=${action}&${p}`); 
         return await res.json(); 
@@ -610,7 +620,7 @@ async function checkCabinetType(cur = null) {
     container.classList.remove('hidden'); 
     sel.innerHTML = '';
     
-    if(cur) sel.innerHTML += `<option value="${cur}" selected>${cur}</option><option disabled>---</option>`;
+    if(cur) sel.innerHTML = `<option value="${escHtml(cur)}" selected>${escHtml(cur)}</option><option disabled>---</option>`;
     
     if(data.type && data.type.includes('Buzdolabı')) { 
         container.classList.remove('hidden');

@@ -6,10 +6,16 @@ require_once __DIR__ . '/db.php';
 
 // --- GÜVENLİK: Web Erişim Koruması ---
 if (php_sapi_name() !== 'cli') {
-    // Ortam değişkeni yoksa varsayılan güvenli anahtar kullanılır
-    $cronSecret = getenv('CRON_SECRET') ?: ($_ENV['CRON_SECRET'] ?? ($_SERVER['CRON_SECRET'] ?? 'stok_cron_2026_key'));
-    $gelenToken = $_GET['token'] ?? $_GET['secret'] ?? '';
-    if (empty($cronSecret) || !hash_equals((string)$cronSecret, (string)$gelenToken)) {
+    // Varsayılan anahtar YOKTUR: .env içinde CRON_SECRET tanımlı değilse web'den çalışmaz.
+    // Eskiden kodda yazılı olan herkese açık anahtar da kabul edilmez.
+    $cronSecret = envDeger('CRON_SECRET');
+    $gelenToken = $_SERVER['HTTP_X_CRON_TOKEN'] ?? $_GET['token'] ?? $_GET['secret'] ?? '';
+    if ($cronSecret === '' || $cronSecret === 'stok_cron_2026_key') {
+        sistemLogla("cron-mail.php çalışmadı: .env dosyasında CRON_SECRET tanımlayın (eski varsayılan anahtar artık geçersiz).", 'CRITICAL');
+        http_response_code(403);
+        die('403 Forbidden - Sunucuda CRON_SECRET tanimli degil.');
+    }
+    if (!is_string($gelenToken) || !hash_equals($cronSecret, $gelenToken)) {
         http_response_code(403);
         if (function_exists('sistemLogla')) {
             sistemLogla("cron-mail.php'ye yetkisiz web erişimi: IP=" . ($_SERVER['REMOTE_ADDR'] ?? '-'), 'SECURITY');
@@ -76,6 +82,13 @@ if (empty($bildirimGunleri)) {
 }
 
 $bugun = new DateTime('today');
+
+// Uygulama içi bildirimleri de günlük olarak tazele
+try {
+    bildirimleriGuncelle($pdo);
+} catch (PDOException $e) {
+    sistemLogla("Cron bildirim güncelleme hatası: " . $e->getMessage(), 'WARNING');
+}
 
 // --- KULLANICILAR VE ŞEHİR YETKİLERİ ---
 $kullanicilariCek = $pdo->query("SELECT u.id as user_id, u.email, u.username, u.role,
@@ -332,7 +345,7 @@ foreach ($kullanicilar as $kullanici) {
                     
                     $cinsGruplari[$tipId] = [
                         'ad'       => $cinsAdi,
-                        'birim'    => $cinsBirim,
+                        'birim'    => htmlspecialchars($cinsBirim),
                         'esik'     => $cinsEsik,
                         'toplam'   => 0.0,
                         'konum'    => $konum,
@@ -348,7 +361,7 @@ foreach ($kullanicilar as $kullanici) {
                         'marka'    => $urun['brand'] ?? '',
                         'miktar'   => $miktar,
                         'esik'     => $kritikSeviye,
-                        'birim'    => $urun['unit'],
+                        'birim'    => htmlspecialchars($urun['unit']),
                         'konum'    => $konum
                     ];
                 }

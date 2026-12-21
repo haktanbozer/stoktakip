@@ -1,0 +1,9 @@
+{
+  "name": "stok-takip-araclar",
+  "private": true,
+  "description": "assets/css/app.css dosyasını üretir. Sunucuda gerekmez.",
+  "scripts": {
+    "css": "tailwindcss -c tailwind.config.js -i tailwind.css -o ../assets/css/app.css --minify"
+  },
+  "devDependencies": { "tailwindcss": "3.4.17" }
+}

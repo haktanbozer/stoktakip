@@ -2,13 +2,31 @@
 // install.php - Turnkey Web Kurulum Sihirbazı (Zero-Config / Turnkey Installer)
 // Güvenlik: Kurulum tamamlandığında installed.lock dosyası oluşturulur ve yeniden çalıştırma engellenir.
 
+require_once __DIR__ . '/cekirdek.php';
+
 header('Content-Type: text/html; charset=utf-8');
 
 $lockFile = __DIR__ . '/installed.lock';
 $envFile  = __DIR__ . '/.env';
 
+// .env içinde gerçek veritabanı bilgileri varsa sihirbaz YALNIZCA o veritabanını kullanır.
+// Böylece kilit dosyası kaybolsa bile yabancı biri siteyi başka bir veritabanına bağlayamaz.
+$envHazir = veritabaniAyarliMi();
+
+if (!file_exists($lockFile) && $envHazir) {
+    try {
+        $pdoKontrol = new PDO("mysql:host=" . envDeger('DB_HOST') . ";dbname=" . envDeger('DB_NAME') . ";charset=utf8mb4",
+            envDeger('DB_USER'), envDeger('DB_PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        if ($pdoKontrol->query("SELECT 1 FROM users LIMIT 1")->fetchColumn()) {
+            // Sistem zaten kurulu: kilidi geri oluştur
+            @file_put_contents($lockFile, "Kilit yeniden oluşturuldu: " . date('Y-m-d H:i:s'));
+            $zatenKurulu = true;
+        }
+    } catch (PDOException $e) { /* bağlantı veya tablo yok: kurulum formu gösterilir */ }
+}
+
 // Kurulum zaten yapılmışsa kilitle
-if (file_exists($lockFile)) {
+if (file_exists($lockFile) || !empty($zatenKurulu)) {
     ?>
     <!DOCTYPE html>
     <html lang="tr">
@@ -16,7 +34,7 @@ if (file_exists($lockFile)) {
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>Sistem Zaten Kurulu — Stok Takip</title>
-        <script src="https://cdn.tailwindcss.com"></script>
+        <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
     </head>
     <body class="bg-slate-900 text-slate-100 min-h-screen flex items-center justify-center p-4">
         <div class="max-w-md w-full bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl text-center">
@@ -39,8 +57,10 @@ $basari = '';
 $adim   = 'form';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
+    csrfKontrol($_POST['csrf_token'] ?? '');
+
     // 1. Uygulama Ayarları
-    $appEnv  = trim($_POST['app_env'] ?? 'production');
+    $appEnv  = (($_POST['app_env'] ?? '') === 'local') ? 'local' : 'production';
     $appUrl  = rtrim(trim($_POST['app_url'] ?? ''), '/');
     if (empty($appUrl)) {
         $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https://' : 'http://';
@@ -50,33 +70,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
     }
 
     // 2. Veritabanı Ayarları
-    $dbHost     = trim($_POST['db_host'] ?? 'localhost');
-    $dbName     = trim($_POST['db_name'] ?? '');
-    $dbUser     = trim($_POST['db_user'] ?? '');
-    $dbPass     = trim($_POST['db_pass'] ?? '');
+    $dbHost     = $envHazir ? envDeger('DB_HOST') : trim($_POST['db_host'] ?? 'localhost');
+    $dbName     = $envHazir ? envDeger('DB_NAME') : trim($_POST['db_name'] ?? '');
+    $dbUser     = $envHazir ? envDeger('DB_USER') : trim($_POST['db_user'] ?? '');
+    $dbPass     = $envHazir ? envDeger('DB_PASS') : (string)($_POST['db_pass'] ?? '');
+
+    // Formda boş bırakılan isteğe bağlı alanlarda mevcut .env değeri korunur
+    $formVeyaEnv = function($alan, $isim) use ($envHazir) {
+        $deger = trim($_POST[$alan] ?? '');
+        return ($deger === '' && $envHazir) ? envDeger($isim) : $deger;
+    };
 
     // 3. Yönetici Hesabı
     $adminUser  = trim($_POST['admin_user'] ?? 'admin');
     $adminEmail = trim($_POST['admin_email'] ?? 'admin@example.com');
-    $adminPass  = trim($_POST['admin_pass'] ?? '');
+    $adminPass  = (string)($_POST['admin_pass'] ?? '');
 
     // 4. Cron ve Güvenlik
-    $cronSecret = trim($_POST['cron_secret'] ?? '');
+    $cronSecret = ($envHazir && envDeger('CRON_SECRET') !== '') ? envDeger('CRON_SECRET') : trim($_POST['cron_secret'] ?? '');
     if (empty($cronSecret)) {
         $cronSecret = bin2hex(random_bytes(16));
     }
 
     // 5. Google Gemini API (Opsiyonel)
-    $geminiApiKey = trim($_POST['gemini_api_key'] ?? '');
+    $geminiApiKey = $formVeyaEnv('gemini_api_key', 'GEMINI_API_KEY');
 
     // 6. SMTP E-Posta Ayarları (Opsiyonel)
-    $smtpHost        = trim($_POST['smtp_host'] ?? '');
+    $smtpHost        = $formVeyaEnv('smtp_host', 'SMTP_HOST');
     $smtpPort        = (int)($_POST['smtp_port'] ?? 587);
     if ($smtpPort <= 0) $smtpPort = 587;
-    $smtpUser        = trim($_POST['smtp_user'] ?? '');
-    $smtpPass        = trim($_POST['smtp_pass'] ?? '');
-    $smtpSecure      = trim($_POST['smtp_secure'] ?? 'tls');
-    $mailFromAddress = trim($_POST['mail_from_address'] ?? '');
+    $smtpUser        = $formVeyaEnv('smtp_user', 'SMTP_USER');
+    $smtpPass        = $formVeyaEnv('smtp_pass', 'SMTP_PASS');
+    $smtpSecure      = in_array($_POST['smtp_secure'] ?? 'tls', ['tls', 'ssl', 'none'], true) ? ($_POST['smtp_secure'] ?? 'tls') : 'tls';
+    $mailFromAddress = $formVeyaEnv('mail_from_address', 'MAIL_FROM_ADDRESS');
     if (empty($mailFromAddress)) {
         $mailFromAddress = !empty($smtpUser) ? $smtpUser : $adminEmail;
     }
@@ -89,8 +115,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
         $hata = 'Veritabanı sunucusu, veritabanı adı ve veritabanı kullanıcı adı zorunludur.';
     } elseif (empty($adminUser) || empty($adminEmail) || empty($adminPass)) {
         $hata = 'Yönetici kullanıcı adı, e-posta adresi ve şifre zorunludur.';
-    } elseif (strlen($adminPass) < 6) {
-        $hata = 'Yönetici şifresi en az 6 karakter olmalıdır.';
+    } elseif (strlen($adminPass) < 8) {
+        $hata = 'Yönetici şifresi en az 8 karakter olmalıdır.';
+    } elseif (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+        $hata = 'Geçerli bir yönetici e-posta adresi giriniz.';
+    } elseif (!preg_match('/^[\p{L}\p{N}_$\-.]+$/u', $dbName)) {
+        $hata = 'Veritabanı adında geçersiz karakter var.';
+    } elseif (!is_writable(__DIR__) || (file_exists($envFile) && !is_writable($envFile))) {
+        $hata = 'Uygulama klasörüne yazılamıyor. .env ve installed.lock dosyalarının oluşturulabilmesi için klasör izinlerini düzeltin.';
     } else {
         try {
             // 1. Veritabanı Sunucusuna Bağlan
@@ -117,6 +149,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                   `password` varchar(255) NOT NULL,
                   `role` enum('ADMIN','USER') DEFAULT 'USER',
                   `remember_token` varchar(255) DEFAULT NULL,
+                  `remember_token_expires` datetime DEFAULT NULL,
                   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
                   PRIMARY KEY (`id`),
                   UNIQUE KEY `username` (`username`),
@@ -223,7 +256,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                   KEY `idx_barcode` (`barcode`),
                   KEY `idx_product_type_id` (`product_type_id`),
                   CONSTRAINT `products_ibfk_1` FOREIGN KEY (`cabinet_id`) REFERENCES `cabinets` (`id`) ON DELETE CASCADE,
-                  CONSTRAINT `products_ibfk_2` FOREIGN KEY (`added_by_user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+                  CONSTRAINT `fk_products_user` FOREIGN KEY (`added_by_user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
                 CREATE TABLE IF NOT EXISTS `notifications` (
@@ -436,42 +469,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
             ");
 
             // 8. Yönetici Kullanıcısını Oluştur
-            $adminId   = 'admin_' . substr(md5(uniqid()), 0, 10);
+            $adminId   = 'admin_' . bin2hex(random_bytes(5));
             $hashedPass = password_hash($adminPass, PASSWORD_DEFAULT);
 
             $stmtAdmin = $pdo->prepare("INSERT INTO `users` (`id`, `username`, `email`, `password`, `role`) VALUES (?, ?, ?, ?, 'ADMIN')");
             $stmtAdmin->execute([$adminId, $adminUser, $adminEmail, $hashedPass]);
 
             // Yöneticiye şehri ata
-            $pdo->prepare("INSERT INTO `user_city_assignments` (`user_id`, `city_id`) VALUES (?, ?)")->execute([$adminId, $cityId]);
+            $pdo->prepare("INSERT IGNORE INTO `user_city_assignments` (`user_id`, `city_id`) VALUES (?, ?)")->execute([$adminId, $cityId]);
 
             // 9. .env Dosyasını Kullanıcı Formatında Eksiksiz Oluştur
+            // Değerler çift tırnak içinde yazılır; satır sonu temizlenir (yeni ayar satırı enjekte edilemez)
+            $e = function($deger) { return '"' . str_replace(["\r", "\n", "\0"], '', (string)$deger) . '"'; };
             $envIcerik = "# --- UYGULAMA AYARLARI ---\n"
-                       . "APP_ENV={$appEnv}\n"
-                       . "APP_URL=\"{$appUrl}\"\n\n"
+                       . "APP_ENV={$e($appEnv)}\n"
+                       . "APP_URL={$e($appUrl)}\n"
+                       . "APP_TIMEZONE={$e(date_default_timezone_get())}\n\n"
                        . "# --- VERİTABANI AYARLARI ---\n"
-                       . "DB_HOST={$dbHost}\n"
-                       . "DB_NAME={$dbName}\n"
-                       . "DB_USER={$dbUser}\n"
-                       . "DB_PASS={$dbPass}\n\n"
-                       . "# Cron ve Güvenlik\n"
-                       . "CRON_SECRET={$cronSecret}\n"
-                       . "APP_URL={$appUrl}\n\n"
+                       . "DB_HOST={$e($dbHost)}\n"
+                       . "DB_NAME={$e($dbName)}\n"
+                       . "DB_USER={$e($dbUser)}\n"
+                       . "DB_PASS={$e($dbPass)}\n\n"
+                       . "# --- CRON VE GÜVENLİK ---\n"
+                       . "CRON_SECRET={$e($cronSecret)}\n\n"
                        . "# --- GOOGLE GEMINI API ---\n"
-                       . "GEMINI_API_KEY={$geminiApiKey}\n\n"
+                       . "GEMINI_API_KEY={$e($geminiApiKey)}\n\n"
                        . "# --- SMTP MAIL AYARLARI ---\n"
-                       . "SMTP_HOST={$smtpHost}\n"
-                       . "SMTP_USER={$smtpUser}\n"
-                       . "SMTP_PASS={$smtpPass}\n"
-                       . "SMTP_PORT={$smtpPort}\n"
-                       . "SMTP_SECURE={$smtpSecure}\n"
-                       . "MAIL_FROM_ADDRESS=\"{$mailFromAddress}\"\n"
-                       . "MAIL_FROM_NAME=\"{$mailFromName}\"\n";
+                       . "SMTP_HOST={$e($smtpHost)}\n"
+                       . "SMTP_USER={$e($smtpUser)}\n"
+                       . "SMTP_PASS={$e($smtpPass)}\n"
+                       . "SMTP_PORT={$e($smtpPort)}\n"
+                       . "SMTP_SECURE={$e($smtpSecure)}\n"
+                       . "MAIL_FROM_ADDRESS={$e($mailFromAddress)}\n"
+                       . "MAIL_FROM_NAME={$e($mailFromName)}\n";
 
-            file_put_contents($envFile, $envIcerik);
+            if (@file_put_contents($envFile, $envIcerik, LOCK_EX) === false) {
+                throw new Exception('.env dosyası yazılamadı. Klasör izinlerini kontrol edin.');
+            }
+            @chmod($envFile, 0640);
 
             // 10. Kurulum Kilidi Oluştur
-            file_put_contents($lockFile, "Kurulum tamamlandı: " . date('Y-m-d H:i:s'));
+            if (@file_put_contents($lockFile, "Kurulum tamamlandı: " . date('Y-m-d H:i:s')) === false) {
+                throw new Exception('installed.lock dosyası yazılamadı. Güvenliğiniz için install.php dosyasını sunucudan silin.');
+            }
 
             $adim = 'tamamlandi';
         } catch (Exception $e) {
@@ -493,7 +533,7 @@ $defaultCronSecret = bin2hex(random_bytes(16));
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stok Takip Kurulum Sihirbazı</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen py-10 px-4 flex items-center justify-center">
 
@@ -549,7 +589,8 @@ $defaultCronSecret = bin2hex(random_bytes(16));
         </div>
     <?php else: ?>
         <form method="POST" class="space-y-6">
-            
+            <?= csrfAlaniniEkle() ?>
+
             <!-- 1. Uygulama Ayarları -->
             <div>
                 <h3 class="text-xs font-bold uppercase tracking-wider text-blue-400 mb-3 flex items-center gap-1.5">
@@ -577,6 +618,12 @@ $defaultCronSecret = bin2hex(random_bytes(16));
                 <h3 class="text-xs font-bold uppercase tracking-wider text-blue-400 mb-3 flex items-center gap-1.5">
                     <span>🗄️ Veritabanı Bağlantısı (MySQL)</span>
                 </h3>
+                <?php if ($envHazir): ?>
+                    <p class="p-3 bg-slate-900/60 border border-slate-700 rounded-xl text-xs text-slate-300">
+                        Veritabanı bilgileri sunucudaki <code>.env</code> dosyasından alınacak. Değiştirmek için <code>.env</code> dosyasını düzenleyin.
+                        Aşağıda boş bıraktığınız isteğe bağlı alanlarda <code>.env</code> içindeki mevcut değerler korunur.
+                    </p>
+                <?php else: ?>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-semibold text-slate-300 mb-1">MySQL Sunucusu (DB_HOST)</label>
@@ -599,6 +646,7 @@ $defaultCronSecret = bin2hex(random_bytes(16));
                             class="w-full p-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none">
                     </div>
                 </div>
+                <?php endif; ?>
             </div>
 
             <!-- 3. Yönetici Hesabı -->
@@ -619,7 +667,7 @@ $defaultCronSecret = bin2hex(random_bytes(16));
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-300 mb-1">Yönetici Şifresi</label>
-                        <input type="password" name="admin_pass" required minlength="6" placeholder="En az 6 karakter"
+                        <input type="password" name="admin_pass" required minlength="8" placeholder="En az 8 karakter"
                             class="w-full p-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white focus:ring-2 focus:ring-blue-500 outline-none">
                     </div>
                 </div>
