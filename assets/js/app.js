@@ -88,6 +88,15 @@ function betikYukle(src) {
     });
 }
 
+// PDF yazı tipi Türkçe harfleri desteklemediği için sade harflere çevirir
+function tr(str) {
+    if (!str) return "";
+    str = String(str);
+    str = str.replace(/ç/g,"c").replace(/ğ/g,"g").replace(/ı/g,"i").replace(/ö/g,"o").replace(/ş/g,"s").replace(/ü/g,"u");
+    str = str.replace(/Ç/g,"C").replace(/Ğ/g,"G").replace(/İ/g,"I").replace(/Ö/g,"O").replace(/Ş/g,"S").replace(/Ü/g,"U");
+    return str.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
+}
+
 // PDF kütüphanesini ve ürün listesini indirip rapor fonksiyonunu çalıştırır
 let pdfHazirlaniyor = false;
 async function pdfRaporu(olustur) {

@@ -1,0 +1,157 @@
+// hizli-tuket.js - Kamera ile barkod okutup tüketme
+
+let html5QrCode = null;
+
+document.addEventListener('click', e => {
+    if (e.target.closest('.btn-tekrar-ac')) kamerayiTekrarAc();
+    const btn = e.target.closest('.btn-hizli-tuket');
+    if (btn) hizliTuket(btn.dataset.id);
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+    baslatKamera();
+});
+
+function baslatKamera() {
+    document.getElementById('resultCard').classList.add('hidden');
+    document.getElementById('scannerContainer').classList.remove('hidden');
+    document.getElementById('statusText').textContent = 'Kamera başlatılıyor...';
+    document.getElementById('statusText').className = 'text-center text-sm font-bold text-slate-600 dark:text-slate-400 mb-4';
+
+    Html5Qrcode.getCameras().then(devices => {
+        if (devices && devices.length) {
+            let cameraId = devices[0].id;
+            for (let i = 0; i < devices.length; i++) {
+                if (devices[i].label.toLowerCase().includes('back') || devices[i].label.toLowerCase().includes('arka')) {
+                    cameraId = devices[i].id;
+                    break;
+                }
+            }
+            
+            html5QrCode = new Html5Qrcode("reader");
+            html5QrCode.start(
+                cameraId,
+                { fps: 10, qrbox: { width: 250, height: 150 } },
+                (decodedText) => {
+                    kameraDurdur();
+                    stokSorgula(decodedText);
+                },
+                () => {}
+            ).catch(err => {
+                const errSpan1 = document.createElement('span'); errSpan1.className = 'text-red-500'; errSpan1.textContent = 'Kamera Hatası: ' + String(err); document.getElementById('statusText').replaceChildren(errSpan1);
+            });
+        } else {
+            const errSpan2 = document.createElement('span'); errSpan2.className = 'text-red-500'; errSpan2.textContent = 'Kamera bulunamadı!'; document.getElementById('statusText').replaceChildren(errSpan2);
+        }
+    }).catch(err => {
+        const errSpan3 = document.createElement('span'); errSpan3.className = 'text-red-500'; errSpan3.textContent = 'Kamera İzni Reddedildi: ' + String(err.message); document.getElementById('statusText').replaceChildren(errSpan3);
+    });
+}
+
+function kameraDurdur() {
+    if (html5QrCode) {
+        html5QrCode.stop().catch(()=>{}).finally(()=>{ html5QrCode = null; });
+    }
+    document.getElementById('scannerContainer').classList.add('hidden');
+}
+
+function kamerayiTekrarAc() {
+    baslatKamera();
+}
+
+function escHtml(unsafe) {
+    return (unsafe || '').toString()
+         .replace(/&/g, "&amp;")
+         .replace(/</g, "&lt;")
+         .replace(/>/g, "&gt;")
+         .replace(/"/g, "&quot;")
+         .replace(/'/g, "&#039;");
+}
+
+async function stokSorgula(barkod) {
+    document.getElementById('statusText').innerHTML = `<span class="text-blue-500">🔍 Stoklar aranıyor... (${escHtml(barkod)})</span>`;
+    
+    try {
+        const res = await fetch(`ajax.php?islem=barkodla_stok_bul&barkod=${encodeURIComponent(barkod)}`);
+        const data = await res.json();
+        
+        if (data.length > 0) {
+            document.getElementById('statusText').textContent = '';
+            document.getElementById('resultCard').classList.remove('hidden');
+            
+            const list = document.getElementById('productList');
+            list.innerHTML = '';
+            
+            data.forEach(urun => {
+                const konum = `${escHtml(urun.city_name)} > ${escHtml(urun.loc_name)} > ${escHtml(urun.room_name)} > ${escHtml(urun.cab_name)}`;
+                const isOpenedBadge = (urun.is_opened == 1) 
+                    ? '<span class="inline-block bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-700">⚠️ Açık Paket (Önce Bitir)</span>' 
+                    : '';
+                const sktMetni = urun.expiry_date 
+                    ? `<span class="text-xs text-slate-500 dark:text-slate-400">SKT: <strong>${escHtml(urun.expiry_date)}</strong></span>` 
+                    : '<span class="text-xs text-slate-400 italic">SKT Yok</span>';
+                const cinsiMetni = urun.product_type 
+                    ? `<span class="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold mr-1">🏷️ ${escHtml(urun.product_type)}</span>` 
+                    : '';
+
+                list.innerHTML += `
+                    <div class="bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 shadow-sm ${urun.is_opened == 1 ? 'border-l-4 border-l-amber-500' : ''}" id="urun_satir_${escHtml(urun.id)}">
+                        <div class="space-y-1">
+                            <div class="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-1.5 flex-wrap">
+                                ${cinsiMetni}
+                                <span>${escHtml(urun.name)}</span>
+                                ${urun.brand ? '<span class="text-xs text-slate-400 font-normal">('+escHtml(urun.brand)+')</span>' : ''}
+                            </div>
+                            <div class="flex items-center gap-2 flex-wrap text-[10px]">
+                                ${isOpenedBadge}
+                                ${sktMetni}
+                            </div>
+                            <div class="text-[10px] text-slate-500 dark:text-slate-400">📍 ${konum}</div>
+                            <div class="text-[10px] text-slate-500 dark:text-slate-400">Mevcut: <strong class="kalan-miktar text-blue-600 dark:text-blue-400">${parseFloat(urun.quantity)} ${escHtml(urun.unit)}</strong></div>
+                        </div>
+                        <button type="button" data-id="${escHtml(urun.id)}" class="btn-hizli-tuket bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
+                            🗑️ Tüket (-1)
+                        </button>
+                    </div>
+                `;
+            });
+        } else {
+            document.getElementById('statusText').innerHTML = `
+                <span class="text-amber-600 dark:text-amber-400 block mb-2">⚠️ Bu barkoda sahip stokta ürün bulunamadı.</span>
+                <button type="button" class="btn-tekrar-ac bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white px-4 py-1.5 rounded-lg text-xs font-bold">Tekrar Dene</button>
+            `;
+        }
+    } catch (e) {
+        document.getElementById('statusText').innerHTML = `<span class="text-red-500">Bağlantı hatası oluştu.</span>`;
+    }
+}
+
+async function hizliTuket(id) {
+    const satir = document.getElementById('urun_satir_' + id);
+    const btn = satir.querySelector('.btn-hizli-tuket');
+    btn.disabled = true; // Çift dokunmayı önle
+
+    try {
+        const sonuc = await ajaxGonder('hizli_tuket', { id, adet: 1 });
+        if (!sonuc.success) {
+            btn.disabled = false;
+            Swal.fire('Hata', sonuc.error || 'Bir sorun oluştu.', 'error');
+            return;
+        }
+        satiriGuncelle(satir, sonuc);
+        tuketimBildirimi(sonuc, geri => satiriGuncelle(satir, geri));
+    } catch (e) {
+        btn.disabled = false;
+        Swal.fire('Hata', 'Bağlantı hatası.', 'error');
+    }
+}
+
+// Kalan miktarı yazar; stok bitince düğme kapanır
+function satiriGuncelle(satir, data) {
+    const miktar = parseFloat(data.yeni_miktar);
+    const btn = satir.querySelector('.btn-hizli-tuket');
+    satir.querySelector('.kalan-miktar').textContent = `${miktar} ${data.birim}`;
+    satir.classList.toggle('opacity-50', miktar <= 0);
+    btn.disabled = miktar <= 0;
+    btn.textContent = miktar <= 0 ? '✅ Bitti' : '🗑️ Tüket (-1)';
+}
