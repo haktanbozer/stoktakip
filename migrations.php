@@ -143,6 +143,15 @@ function migrasyonlariCalistir(PDO $pdo) {
             $pdo->exec("UPDATE app_meta SET deger = '0' WHERE anahtar = 'bildirim_son'");
             $pdo->exec("UPDATE app_meta SET deger = '2' WHERE anahtar = 'sema_surumu'");
         }
+
+        if ($surum < 3) {
+            // Tüketimi kimin yaptığı: "Geri al" yalnızca işlemi yapan kişiye açıktır
+            if (!kolonVarMi($pdo, 'consumption_history', 'user_id')) {
+                $pdo->exec("ALTER TABLE `consumption_history`
+                    ADD COLUMN `user_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `city_id`");
+            }
+            $pdo->exec("UPDATE app_meta SET deger = '3' WHERE anahtar = 'sema_surumu'");
+        }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
     }

@@ -345,17 +345,23 @@ try {
 
         if ($urunInfo) {
             $mevcutMiktar = (float)$urunInfo['quantity'];
+            if ($mevcutMiktar <= 0) {
+                $pdo->rollBack();
+                echo json_encode(['success' => false, 'error' => 'Bu ürünün stoğu zaten bitmiş.']);
+                exit;
+            }
             $tuketilenMiktar = min($mevcutMiktar, $adet);
             $yeniMiktar      = max(0, $mevcutMiktar - $adet);
 
-            $stmtCons = $pdo->prepare("INSERT INTO consumption_history (product_id, urun_adi, marka, birim, city_id, amount, consumed_at)
-                SELECT p.id, p.name, p.brand, p.unit, l.city_id, ?, NOW()
+            $stmtCons = $pdo->prepare("INSERT INTO consumption_history (product_id, urun_adi, marka, birim, city_id, user_id, amount, consumed_at)
+                SELECT p.id, p.name, p.brand, p.unit, l.city_id, ?, ?, NOW()
                 FROM products p
                 JOIN cabinets cab ON p.cabinet_id = cab.id
                 JOIN rooms r ON cab.room_id = r.id
                 JOIN locations l ON r.location_id = l.id
                 WHERE p.id = ?");
-            $stmtCons->execute([$tuketilenMiktar, $id]);
+            $stmtCons->execute([$_SESSION['user_id'], $tuketilenMiktar, $id]);
+            $tuketimId = (int)$pdo->lastInsertId();
 
             $update = $pdo->prepare("UPDATE products SET quantity = ? WHERE id = ?");
             $update->execute([$yeniMiktar, $id]);
@@ -370,7 +376,8 @@ try {
                 'success'     => true, 
                 'yeni_miktar' => $yeniMiktar, 
                 'birim'       => $urunInfo['unit'],
-                'dusulen'     => $tuketilenMiktar
+                'dusulen'     => $tuketilenMiktar,
+                'tuketim_id'  => $tuketimId
             ]);
         } else {
             $pdo->rollBack();
@@ -379,6 +386,49 @@ try {
         exit;
     }
     
+    // 6.1 TÜKETİMİ GERİ AL (yalnızca işlemi yapan kişi, 10 dakika içinde, bir kez)
+    elseif ($islem === 'tuketim_geri_al') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') { echo json_encode(['success'=>false,'error'=>'POST gerekli.']); exit; }
+        if (!csrfGecerliMi($_POST['csrf_token'] ?? '')) {
+            echo json_encode(['success' => false, 'error' => 'Güvenlik hatası. Sayfayı yenileyin.']);
+            exit;
+        }
+
+        $pdo->beginTransaction();
+        $sql = "SELECT ch.id, ch.product_id, ch.amount, p.name, p.unit
+                FROM consumption_history ch
+                JOIN products p ON ch.product_id = p.id
+                JOIN cabinets cab ON p.cabinet_id = cab.id
+                JOIN rooms r ON cab.room_id = r.id
+                JOIN locations l ON r.location_id = l.id
+                WHERE ch.id = ? AND ch.user_id = ? AND ch.consumed_at >= DATE_SUB(NOW(), INTERVAL 10 MINUTE)";
+        $params = [(int)($_POST['tuketim_id'] ?? 0), $_SESSION['user_id']];
+        if (($_SESSION['role'] ?? '') !== 'ADMIN') {
+            $sql .= " AND l.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
+            $params[] = $_SESSION['user_id'];
+        }
+        $stmt = $pdo->prepare($sql . " FOR UPDATE");
+        $stmt->execute($params);
+        $kayit = $stmt->fetch();
+
+        if (!$kayit) {
+            $pdo->rollBack();
+            echo json_encode(['success' => false, 'error' => 'Bu işlem artık geri alınamaz.']);
+            exit;
+        }
+
+        $pdo->prepare("DELETE FROM consumption_history WHERE id = ?")->execute([$kayit['id']]);
+        $pdo->prepare("UPDATE products SET quantity = quantity + ? WHERE id = ?")->execute([$kayit['amount'], $kayit['product_id']]);
+        $stmt = $pdo->prepare("SELECT quantity FROM products WHERE id = ?");
+        $stmt->execute([$kayit['product_id']]);
+        $yeniMiktar = (float)$stmt->fetchColumn();
+        auditLog('TÜKETİM', "{$kayit['name']} ürününde " . (float)$kayit['amount'] . " {$kayit['unit']} tüketim geri alındı.");
+        $pdo->commit();
+
+        echo json_encode(['success' => true, 'yeni_miktar' => $yeniMiktar, 'birim' => $kayit['unit']]);
+        exit;
+    }
+
     // 7. HIZLI TRANSFER (Düzeltildi)
     elseif ($islem === 'hizli_transfer') {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') { echo json_encode(['success'=>false,'error'=>'POST gerekli.']); exit; }

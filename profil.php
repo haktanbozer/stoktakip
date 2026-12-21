@@ -149,7 +149,7 @@ require 'header.php';
                         </div>
                         
                         <div>
-                            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Yeni Şifre <span class="text-slate-400 font-normal">(Opsiyonel, min. 6 karakter)</span></label>
+                            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Yeni Şifre <span class="text-slate-400 font-normal">(Opsiyonel, min. 8 karakter)</span></label>
                             <input type="password" name="new_password" minlength="6" class="w-full p-2.5 border rounded-lg dark:bg-slate-700 dark:border-slate-600 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-colors" placeholder="Değişmeyecekse boş bırakın">
                         </div>
 

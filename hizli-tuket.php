@@ -34,12 +34,11 @@ include 'header.php';
 <script src="<?= varlik('assets/vendor/html5-qrcode.min.js') ?>"></script>
 <script nonce="<?= $cspNonce ?>">
 let html5QrCode = null;
-const csrfToken = "<?= htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8') ?>";
 
 document.addEventListener('click', e => {
     if (e.target.closest('.btn-tekrar-ac')) kamerayiTekrarAc();
     const btn = e.target.closest('.btn-hizli-tuket');
-    if (btn) hizliTuket(btn.dataset.id, btn.dataset.birim);
+    if (btn) hizliTuket(btn.dataset.id);
 });
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -141,9 +140,9 @@ async function stokSorgula(barkod) {
                                 ${sktMetni}
                             </div>
                             <div class="text-[10px] text-slate-500 dark:text-slate-400">📍 ${konum}</div>
-                            <div class="text-[10px] text-slate-500 dark:text-slate-400">Mevcut: <strong class="text-blue-600 dark:text-blue-400">${parseFloat(urun.quantity)} ${escHtml(urun.unit)}</strong></div>
+                            <div class="text-[10px] text-slate-500 dark:text-slate-400">Mevcut: <strong class="kalan-miktar text-blue-600 dark:text-blue-400">${parseFloat(urun.quantity)} ${escHtml(urun.unit)}</strong></div>
                         </div>
-                        <button type="button" data-id="${escHtml(urun.id)}" data-birim="${escHtml(urun.unit)}" class="btn-hizli-tuket bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
+                        <button type="button" data-id="${escHtml(urun.id)}" class="btn-hizli-tuket bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
                             🗑️ Tüket (-1)
                         </button>
                     </div>
@@ -160,32 +159,34 @@ async function stokSorgula(barkod) {
     }
 }
 
-async function hizliTuket(id, birim) {
-    if(!confirm('Bu üründen 1 ' + birim + ' tüketmek (stoktan düşmek) istediğinize emin misiniz?')) return;
-    
+async function hizliTuket(id) {
+    const satir = document.getElementById('urun_satir_' + id);
+    const btn = satir.querySelector('.btn-hizli-tuket');
+    btn.disabled = true; // Çift dokunmayı önle
+
     try {
-        const formData = new FormData();
-        formData.append('csrf_token', csrfToken);
-        formData.append('id', id);
-        formData.append('adet', 1);
-        
-        const res = await fetch('ajax.php?islem=hizli_tuket', { method: 'POST', body: formData });
-        const result = await res.json();
-        
-        if (result.success) {
-            Swal.fire({ icon: 'success', title: 'Tüketildi!', text: 'Stok başarıyla güncellendi.', timer: 1500, showConfirmButton: false });
-            const satir = document.getElementById('urun_satir_' + id);
-            if (satir) {
-                satir.style.opacity = '0.5';
-                const btn = satir.querySelector('button');
-                if (btn) { btn.disabled = true; btn.textContent = '✅ Tüketildi'; btn.classList.replace('bg-red-500', 'bg-green-500'); }
-            }
-        } else {
-            Swal.fire('Hata', result.error || 'Bir sorun oluştu.', 'error');
+        const sonuc = await ajaxGonder('hizli_tuket', { id, adet: 1 });
+        if (!sonuc.success) {
+            btn.disabled = false;
+            Swal.fire('Hata', sonuc.error || 'Bir sorun oluştu.', 'error');
+            return;
         }
+        satiriGuncelle(satir, sonuc);
+        tuketimBildirimi(sonuc, geri => satiriGuncelle(satir, geri));
     } catch (e) {
+        btn.disabled = false;
         Swal.fire('Hata', 'Bağlantı hatası.', 'error');
     }
+}
+
+// Kalan miktarı yazar; stok bitince düğme kapanır
+function satiriGuncelle(satir, data) {
+    const miktar = parseFloat(data.yeni_miktar);
+    const btn = satir.querySelector('.btn-hizli-tuket');
+    satir.querySelector('.kalan-miktar').textContent = `${miktar} ${data.birim}`;
+    satir.classList.toggle('opacity-50', miktar <= 0);
+    btn.disabled = miktar <= 0;
+    btn.textContent = miktar <= 0 ? '✅ Bitti' : '🗑️ Tüket (-1)';
 }
 </script>
 </body>

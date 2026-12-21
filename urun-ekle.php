@@ -95,6 +95,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         auditLog('EKLEME', "{$_POST['name']} ({$_POST['quantity']} {$_POST['unit']}) sisteme eklendi. Dolap: $dolapAdi");
 
+        if (isset($_POST['devam'])) {
+            $_SESSION['son_eklenen'] = "{$_POST['name']} ($dolapAdi)";
+            header("Location: urun-ekle.php");
+            exit;
+        }
         header("Location: envanter.php?durum=basarili");
         exit;
     } catch (PDOException $e) {
@@ -111,6 +116,13 @@ require 'header.php';
 <div class="max-w-4xl mx-auto bg-white dark:bg-slate-800 p-8 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 transition-colors">
     <h2 class="text-2xl font-bold text-slate-800 dark:text-white mb-6">Akıllı Ürün Ekleme</h2>
     
+    <?php if(!empty($_SESSION['son_eklenen'])): ?>
+        <div id="sonEklenen" class="bg-green-100 dark:bg-green-900/40 text-green-800 dark:text-green-200 p-3 rounded mb-4 border border-green-200 dark:border-green-800 text-sm font-medium">
+            ✅ <b><?= htmlspecialchars($_SESSION['son_eklenen']) ?></b> eklendi. Sıradaki ürünü girebilirsiniz.
+        </div>
+        <?php unset($_SESSION['son_eklenen']); ?>
+    <?php endif; ?>
+
     <?php if(isset($error)): ?>
         <div class="bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300 p-3 rounded mb-4 border border-red-200 dark:border-red-800">
             <?= htmlspecialchars($error) ?>
@@ -120,14 +132,46 @@ require 'header.php';
     <form method="POST" class="space-y-6" id="kayitFormu">
         <?php echo csrfAlaniniEkle(); ?>
         
+        <!-- ── BARKOD EKLEME ────────────────────────────────────────────── -->
+        <div class="bg-indigo-50 dark:bg-indigo-900/20 p-4 rounded-lg border border-indigo-200 dark:border-indigo-800">
+            <label class="block text-sm font-bold text-indigo-700 dark:text-indigo-400 mb-1 flex items-center gap-2">
+                🏷️ Barkod <span class="text-xs font-normal text-indigo-500">(varsa önce bunu okutun, bilgiler kendiliğinden dolar)</span>
+            </label>
+            <div class="flex flex-col sm:flex-row gap-2">
+                <input type="text" name="barcode" id="barcodeInput"
+                    placeholder="Örn: 8690504... (yazıp Enter'a veya Sorgula'ya basın)"
+                    value="<?= htmlspecialchars($_POST['barcode'] ?? '') ?>"
+                    class="flex-1 min-w-0 p-2.5 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none dark:bg-slate-700 dark:border-slate-600 dark:text-white transition-colors text-sm">
+                
+                <div class="flex gap-2 shrink-0">
+                    <button type="button" id="btnBarkodAc" title="Kamera ile Barkod Tara"
+                        class="flex-1 sm:flex-none bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2.5 rounded-lg transition flex items-center justify-center gap-1.5 text-sm font-bold shadow-sm whitespace-nowrap">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="12" y1="8" x2="12" y2="16"/></svg>
+                        <span>Kamera</span>
+                    </button>
+                    <button type="button" id="btnBarkodSorgula" title="Barkodu Sorgula"
+                        class="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3.5 py-2.5 rounded-lg transition flex items-center justify-center gap-1.5 text-sm font-bold shadow-sm whitespace-nowrap">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        <span>Sorgula</span>
+                    </button>
+                </div>
+            </div>
+            <p id="barkodDurumu" class="text-xs mt-1.5 hidden"></p>
+        </div>
+
         <div id="konumKarti" class="bg-slate-50 dark:bg-slate-700/30 p-4 rounded-lg border border-slate-200 dark:border-slate-600 transition-all duration-200">
             <div class="flex items-center justify-between mb-3">
                 <h3 class="font-bold text-blue-600 dark:text-blue-400 flex items-center gap-2">📍 Konum Bilgisi</h3>
-                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
+                <span id="konumZorunlu" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800">
                     * Tüm adımlar zorunludur
                 </span>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Son kullanılan dolap hatırlandığında seçim kutuları yerine bu özet görünür -->
+            <div id="konumOzeti" class="hidden flex items-center justify-between gap-3">
+                <span id="konumOzetiMetin" class="text-sm font-semibold text-slate-700 dark:text-slate-200"></span>
+                <button type="button" id="btnKonumDegistir" class="text-sm font-bold text-blue-600 dark:text-blue-400 underline whitespace-nowrap">Değiştir</button>
+            </div>
+            <div id="konumSecimi" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 
                 <div>
                     <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
@@ -204,33 +248,6 @@ require 'header.php';
             </div>
         </div>
 
-        <!-- ── BARKOD EKLEME ────────────────────────────────────────────── -->
-        <div class="bg-indigo-50 dark:bg-indigo-900/20 p-4 rounded-lg border border-indigo-200 dark:border-indigo-800">
-            <label class="block text-sm font-bold text-indigo-700 dark:text-indigo-400 mb-1 flex items-center gap-2">
-                🏷️ Barkod <span class="text-xs font-normal text-indigo-500">(opsiyonel - hızlı arama sağlar)</span>
-            </label>
-            <div class="flex flex-col sm:flex-row gap-2">
-                <input type="text" name="barcode" id="barcodeInput"
-                    placeholder="Örn: 8690504... (yazıp Enter'a veya Sorgula'ya basın)"
-                    value="<?= htmlspecialchars($_POST['barcode'] ?? '') ?>"
-                    class="flex-1 min-w-0 p-2.5 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none dark:bg-slate-700 dark:border-slate-600 dark:text-white transition-colors text-sm">
-                
-                <div class="flex gap-2 shrink-0">
-                    <button type="button" id="btnBarkodAc" title="Kamera ile Barkod Tara"
-                        class="flex-1 sm:flex-none bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3.5 py-2.5 rounded-lg transition flex items-center justify-center gap-1.5 text-sm font-bold shadow-sm whitespace-nowrap">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="12" y1="8" x2="12" y2="16"/></svg>
-                        <span>Kamera</span>
-                    </button>
-                    <button type="button" id="btnBarkodSorgula" title="Barkodu Sorgula"
-                        class="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3.5 py-2.5 rounded-lg transition flex items-center justify-center gap-1.5 text-sm font-bold shadow-sm whitespace-nowrap">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <span>Sorgula</span>
-                    </button>
-                </div>
-            </div>
-            <p id="barkodDurumu" class="text-xs mt-1.5 hidden"></p>
-        </div>
-
         <!-- ── ADIM 2: MARKA & ÜRÜN ADI ─────────────────────────────────── -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
@@ -260,7 +277,7 @@ require 'header.php';
             <div>
                 <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Miktar</label>
                 <input type="number" step="0.01" name="quantity" required
-                    value="<?= htmlspecialchars($_POST['quantity'] ?? '') ?>"
+                    value="<?= htmlspecialchars($_POST['quantity'] ?? '1') ?>"
                     class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-500 outline-none dark:bg-slate-700 dark:border-slate-600 dark:text-white transition-colors">
             </div>
             <div>
@@ -309,16 +326,19 @@ require 'header.php';
 
 
         <div class="pt-4">
-            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-bold text-lg shadow-lg shadow-blue-500/30 transition-colors">
-                Kayıt Defterine İşle
-            </button>
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button type="submit" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-lg font-bold text-lg shadow-lg shadow-blue-500/30 transition-colors">
+                    Kaydet
+                </button>
+                <button type="submit" name="devam" value="1" class="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold text-lg shadow-lg shadow-green-500/30 transition-colors">
+                    Kaydet ve Yeni Ekle
+                </button>
+            </div>
         </div>
 
     </form>
 </div>
 
-
-<div class="h-20 md:h-0"></div>
 
 <script nonce="<?= $cspNonce ?>">
 function toggleSKT() {
@@ -360,9 +380,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const cabSelect  = document.getElementById('cabinet');
     const catSelect  = document.getElementById('category');
 
-    if (citySelect && citySelect.value) {
-        fetchMekanlar(); 
+    // Son kullanılan dolap (bu cihazda, kullanıcı bazında) hatırlanır
+    const KONUM_ANAHTARI = 'sonKonum:' + <?= jsVeri($_SESSION['user_id']) ?>;
+    const AKTIF_SEHIR = <?= jsVeri((string)($_SESSION['aktif_sehir_id'] ?? '')) ?>;
+    let hatirlanan = null;
+    if (!targetCabId) {
+        try { hatirlanan = JSON.parse(localStorage.getItem(KONUM_ANAHTARI)); } catch (e) { /* bozuk kayıt: yok say */ }
+        const sehirUygun = hatirlanan && (!AKTIF_SEHIR || AKTIF_SEHIR === hatirlanan.city)
+            && [...citySelect.options].some(o => o.value === hatirlanan.city);
+        if (sehirUygun) {
+            citySelect.value = hatirlanan.city;
+            targetLocId = hatirlanan.location; targetRoomId = hatirlanan.room; targetCabId = hatirlanan.cabinet;
+        } else {
+            hatirlanan = null;
+        }
     }
+
+    if (citySelect && citySelect.value) {
+        fetchMekanlar().then(() => {
+            // Dolap hâlâ varsa kutuları gizleyip özetini göster
+            if (!hatirlanan || cabSelect.value !== hatirlanan.cabinet) return;
+            const raf = document.getElementById('shelf_location');
+            if ([...raf.options].some(o => o.value === hatirlanan.shelf)) raf.value = hatirlanan.shelf;
+            const ad = sel => sel.options[sel.selectedIndex].textContent.trim();
+            document.getElementById('konumOzetiMetin').textContent = [citySelect, locSelect, roomSelect, cabSelect].map(ad).join(' › ');
+            konumOzetiGoster(true);
+        });
+    }
+
+    function konumOzetiGoster(ozet) {
+        document.getElementById('konumOzeti').classList.toggle('hidden', !ozet);
+        document.getElementById('konumSecimi').classList.toggle('hidden', ozet);
+        document.getElementById('konumZorunlu').classList.toggle('hidden', ozet);
+    }
+    document.getElementById('btnKonumDegistir').addEventListener('click', () => konumOzetiGoster(false));
+
+    // Dokunmatik olmayan cihazlarda imleç doğrudan barkoda gelir (el tipi okuyucu için)
+    if (window.matchMedia('(pointer: fine)').matches) document.getElementById('barcodeInput').focus();
 
     if (citySelect)  citySelect.addEventListener('change', fetchMekanlar);
     if (locSelect)   locSelect.addEventListener('change',  fetchOdalar);
@@ -431,6 +485,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 return false;
             }
+
+            try {
+                localStorage.setItem(KONUM_ANAHTARI, JSON.stringify({
+                    city: cityEl.value, location: locEl.value, room: roomEl.value, cabinet: cabEl.value,
+                    shelf: document.getElementById('shelf_location').value
+                }));
+            } catch (err) { /* gizli pencere vb.: hatırlamadan devam */ }
         });
 
         // Kullanıcı seçim yaptıkça kırmızı çerçeveyi otomatik kaldır

@@ -290,6 +290,15 @@ stok-takip/
 
 ---
 
+## 📱 Günlük Kullanım
+
+* **Hızlı ekleme:** Barkod en üsttedir. Son kullandığınız dolap o cihazda hatırlanır; **Kaydet ve Yeni Ekle** ile art arda ürün girebilirsiniz.
+* **Geri al:** Tüketimden sonra çıkan bildirimdeki **Geri al** düğmesi işlemi iptal eder (yalnızca işlemi yapan kişi, en geç 10 dakika içinde).
+* **Ad düzenleme:** Şehir, mekan, oda ve dolap adları **Yönetim > Mekan & Dolaplar** sayfasındaki ✏️ düğmesiyle değiştirilir.
+* **Mobil:** Alt çubukta Özet, Envanter, Ekle ve Tüket; diğer her şey **Menü** düğmesindedir.
+
+---
+
 ## 🧑‍💻 Geliştirme Notları
 
 * **CSS:** PHP veya JS dosyalarında yeni bir Tailwind sınıfı kullandığınızda CSS'i yeniden derleyin:

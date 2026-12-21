@@ -2,7 +2,7 @@
 // db.php - Veritabanı bağlantısı, kimlik doğrulama ve bildirimler
 require_once __DIR__ . '/cekirdek.php';
 
-const SEMA_SURUMU           = 2;    // migrations.php ile birlikte artırılır
+const SEMA_SURUMU           = 3;    // migrations.php ile birlikte artırılır
 const BILDIRIM_YENILEME_SN  = 600;  // Stok değişmese de bildirimler en geç bu aralıkta tazelenir
 
 // 1. KURULUM KONTROLÜ
@@ -109,9 +109,11 @@ function girisKontrol() {
     }
 
     $stmt = $pdo->prepare("SELECT u.username, u.role, u.password,
-            EXISTS(SELECT 1 FROM user_city_assignments a WHERE a.user_id = u.id AND a.city_id = ?) AS sehir_yetkisi
+            EXISTS(SELECT 1 FROM user_city_assignments a WHERE a.user_id = u.id AND a.city_id = ?) AS sehir_yetkisi,
+            (SELECT ci.name FROM cities ci WHERE ci.id = ?) AS sehir_adi
         FROM users u WHERE u.id = ?");
-    $stmt->execute([$_SESSION['aktif_sehir_id'] ?? '', $_SESSION['user_id']]);
+    $aktifSehir = $_SESSION['aktif_sehir_id'] ?? '';
+    $stmt->execute([$aktifSehir, $aktifSehir, $_SESSION['user_id']]);
     $kullanici = $stmt->fetch();
 
     if (!$kullanici) {
@@ -127,9 +129,13 @@ function girisKontrol() {
     $_SESSION['username']  = $kullanici['username'];
     $_SESSION['role']      = $kullanici['role'];
 
-    // Şehir yetkisi kaldırılmışsa aktif konumu bırak
-    if ($kullanici['role'] !== 'ADMIN' && isset($_SESSION['aktif_sehir_id']) && !$kullanici['sehir_yetkisi']) {
-        unset($_SESSION['aktif_sehir_id'], $_SESSION['aktif_sehir_ad']);
+    // Şehir silinmişse veya yetki kaldırılmışsa aktif konumu bırak; adı değişmişse güncelle
+    if ($aktifSehir !== '') {
+        if ($kullanici['sehir_adi'] === null || ($kullanici['role'] !== 'ADMIN' && !$kullanici['sehir_yetkisi'])) {
+            unset($_SESSION['aktif_sehir_id'], $_SESSION['aktif_sehir_ad']);
+        } else {
+            $_SESSION['aktif_sehir_ad'] = $kullanici['sehir_adi'];
+        }
     }
 }
 

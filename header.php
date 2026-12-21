@@ -18,6 +18,7 @@ if (!isset($cspNonce)) {
     
     <!-- PWA / Mobil Uygulama Destek Etiketleri -->
     <link rel="manifest" href="/stok-takip/manifest.json">
+    <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <meta name="theme-color" content="#4f46e5">
     <link rel="icon" type="image/png" href="icons/favicon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192x192.png">
@@ -89,22 +90,84 @@ if (!isset($cspNonce)) {
     </style>
     <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
 </head>
-<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-300 min-h-screen font-sans">
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-300 min-h-screen font-sans pb-20 md:pb-0">
 
-<nav class="bg-slate-900 text-white p-4 shadow-lg sticky top-0 z-50 border-b border-slate-800">
-    <div class="container mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
-        
-        <div class="flex items-center gap-4 w-full md:w-auto justify-between md:justify-start">
-            <a href="index.php" class="text-xl font-bold text-blue-400 hover:text-blue-300 transition flex items-center gap-2">
-                📦 StokTakip
+<?php
+// ── MENÜ ── Masaüstü üst menüsü ve mobil "Menü" aynı listeyi kullanır
+$menuSayfa = basename($_SERVER['SCRIPT_NAME']);
+$menuAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
+$menuler = [
+    'Ekle' => [
+        ['urun-ekle.php', '➕', 'Ürün Ekle'],
+        ['toplu-ekle.php', '📋', 'Toplu Ekle'],
+        ['excel-import.php', '⬆️', "Excel'den Yükle"],
+    ],
+    'Diğer' => [
+        ['odalar.php', '🚪', 'Odalar'],
+        ['tuketim-analizi.php', '⏳', 'Tüketim Analizi'],
+        ['rapor.php', '📄', 'Envanter Raporu'],
+        ['sef.php', '✨', 'AI Şef'],
+    ],
+];
+if ($menuAdmin) {
+    $menuler['Yönetim'] = [
+        ['admin.php', '👥', 'Kullanıcılar'],
+        ['kategoriler.php', '🏷️', 'Kategoriler & Eşikler'],
+        ['mekan-yonetimi.php', '🏠', 'Mekan & Dolaplar'],
+        ['dolap-tipleri.php', '⚙️', 'Dolap Tipleri'],
+        ['bildirim-ayarlari.php', '🔔', 'Bildirim Ayarları'],
+        ['bildirim-gecmisi.php', '📨', 'E-posta Geçmişi'],
+        ['islem-gecmisi.php', '📋', 'İşlem Geçmişi'],
+        ['log-goruntule.php', '🩺', 'Sistem Logları'],
+    ];
+}
+
+function menuOgeleri($ogeler, $aktif) {
+    foreach ($ogeler as $o) {
+        $renk = $o[0] === $aktif ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-bold' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700';
+        echo '<a href="' . $o[0] . '" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ' . $renk . '"><span>' . $o[1] . '</span>' . htmlspecialchars($o[2]) . '</a>';
+    }
+}
+?>
+<nav class="bg-slate-900 text-white px-4 py-3 shadow-lg sticky top-0 z-50 border-b border-slate-800" aria-label="Ana menü">
+    <div class="container mx-auto flex justify-between items-center gap-3">
+
+        <!-- Sol: logo ve konum -->
+        <div class="flex items-center gap-3 min-w-0">
+            <a href="index.php" class="text-xl font-bold text-blue-400 hover:text-blue-300 transition whitespace-nowrap" title="Ana sayfa">
+                📦 <span class="md:hidden lg:inline">StokTakip</span>
             </a>
-            
             <?php if(isset($_SESSION['aktif_sehir_ad'])): ?>
-                <a href="sehir-sec.php" class="bg-slate-800 text-xs px-3 py-1.5 rounded-full flex items-center gap-2 hover:bg-slate-700 transition border border-slate-700" title="Konum Değiştir">
+                <a href="sehir-sec.php?degistir=1" class="bg-slate-800 text-xs px-3 py-1.5 rounded-full hover:bg-slate-700 transition border border-slate-700 truncate max-w-[9rem]" title="Konum Değiştir">
                     📍 <?= htmlspecialchars($_SESSION['aktif_sehir_ad']) ?>
                 </a>
             <?php endif; ?>
+        </div>
 
+        <!-- Orta: masaüstü menüsü -->
+        <div class="hidden md:flex items-center gap-1 text-sm">
+            <?php foreach ([['index.php', 'Özet'], ['envanter.php', 'Envanter']] as $l): ?>
+                <a href="<?= $l[0] ?>" class="px-3 py-2 rounded-lg transition whitespace-nowrap <?= $menuSayfa === $l[0] ? 'bg-slate-800 text-blue-300 font-bold' : 'hover:bg-slate-800' ?>"><?= $l[1] ?></a>
+            <?php endforeach; ?>
+            <a href="hizli-tuket.php" class="px-3 py-2 rounded-lg transition whitespace-nowrap font-bold text-red-400 <?= $menuSayfa === 'hizli-tuket.php' ? 'bg-slate-800' : 'hover:bg-slate-800' ?>">Hızlı Tüket</a>
+            <?php foreach ($menuler as $baslik => $ogeler):
+                $menuId = 'menu-' . substr(md5($baslik), 0, 6);
+                $aktifMi = in_array($menuSayfa, array_column($ogeler, 0), true);
+            ?>
+                <div class="relative">
+                    <button type="button" data-menu="<?= $menuId ?>" aria-expanded="false" aria-controls="<?= $menuId ?>"
+                        class="px-3 py-2 rounded-lg transition whitespace-nowrap <?= $baslik === 'Ekle' ? 'font-bold text-green-400' : '' ?> <?= $aktifMi ? 'bg-slate-800 font-bold' : 'hover:bg-slate-800' ?>">
+                        <?= $baslik === 'Ekle' ? '+ ' : '' ?><?= $baslik ?> <span class="text-[10px] opacity-60">▼</span>
+                    </button>
+                    <div id="<?= $menuId ?>" class="hidden absolute right-0 top-full mt-2 w-60 p-2 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50">
+                        <?php menuOgeleri($ogeler, $menuSayfa); ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+        <!-- Sağ: bildirim, tema, hesap -->
+        <div class="flex items-center gap-1 shrink-0">
             <?php 
             try {
                 global $pdo; 
@@ -151,7 +214,7 @@ if (!isset($cspNonce)) {
             ?>
 
             <!-- BİLDİRİM DROPDOWN -->
-            <div class="relative mr-2">
+            <div class="relative">
                 <button type="button" id="notifDropdownBtn" class="relative p-2 text-slate-300 hover:text-white transition focus:outline-none" title="Bildirimler">
                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
                     <?php if($bildirimSayisi > 0): ?>
@@ -159,7 +222,7 @@ if (!isset($cspNonce)) {
                     <?php endif; ?>
                 </button>
 
-                <div id="notifDropdownMenu" class="absolute right-0 md:right-auto md:left-0 top-full mt-2 w-80 md:w-96 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 hidden z-50 overflow-hidden">
+                <div id="notifDropdownMenu" class="fixed inset-x-2 top-16 md:absolute md:inset-x-auto md:right-0 md:top-full md:mt-2 md:w-96 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 hidden z-50 overflow-hidden">
                     <div class="bg-slate-50 dark:bg-slate-900 p-3 border-b dark:border-slate-700 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase flex justify-between items-center">
                         <div class="flex items-center gap-2">
                             <span>Bildirimler</span>
@@ -230,73 +293,55 @@ if (!isset($cspNonce)) {
                     </div>
                 </div>
             </div>
-        </div>
-
-        <!-- ÜST NAVİGASYON LİNKLERİ -->
-        <div class="flex gap-4 text-sm items-center overflow-x-auto w-full md:w-auto pb-2 md:pb-0">
-            
-            <?php if(isset($_SESSION['role']) && $_SESSION['role'] === 'ADMIN'): ?>
-                <a href="admin.php" class="text-orange-400 hover:text-orange-300 transition font-bold bg-orange-400/10 px-2 py-1 rounded whitespace-nowrap flex items-center gap-1">
-                    🛠️ Panel
-                </a>
-                <a href="log-goruntule.php" class="text-rose-400 hover:text-rose-300 transition font-bold bg-rose-400/10 px-2 py-1 rounded whitespace-nowrap flex items-center gap-1" title="Sistem Hata Kayıtları">
-                    📋 Loglar
-                </a>
-            <?php endif; ?>
-
-            <a href="index.php" class="hover:text-blue-300 transition whitespace-nowrap">Özet</a>
-            <a href="envanter.php" class="hover:text-blue-300 transition whitespace-nowrap">Envanter</a>
-            <div class="flex items-center gap-2 border-l border-r border-slate-700 px-2 mx-1">
-                <a href="urun-ekle.php" class="hover:text-blue-300 transition whitespace-nowrap text-blue-400 hover:text-blue-200 font-bold flex items-center gap-1" title="Tekli Ürün Ekle">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-                    Ürün Ekle
-                </a>
-                <span class="text-slate-600">|</span>
-                <a href="toplu-ekle.php" class="hover:text-blue-300 transition whitespace-nowrap text-green-400 hover:text-green-200 font-bold flex items-center gap-1" title="Toplu Ürün Ekle">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    Toplu Ekle
-                </a>
-            </div>
-            
-            <a href="hizli-tuket.php" class="hover:text-red-300 transition whitespace-nowrap text-red-400 font-bold flex items-center gap-1 bg-red-400/10 px-2 py-1 rounded">
-                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                Hızlı Tüket
-            </a>
-            <a href="odalar.php" class="hover:text-blue-300 transition whitespace-nowrap">Odalar</a>
-            
-            <a href="tuketim-analizi.php" class="hover:text-blue-300 transition whitespace-nowrap font-bold flex items-center gap-1">
-                📊 Tüketim Analizi
-            </a>
-            
-            <a href="sef.php" class="text-purple-300 hover:text-white transition whitespace-nowrap font-bold flex items-center gap-1">✨ AI Şef</a>
-            
-            <!-- PWA Kurulum Butonu (beforeinstallprompt ile tetiklenir) -->
-            <button id="pwa-install-btn" class="hidden hover:text-green-300 transition whitespace-nowrap text-green-400 font-bold flex items-center gap-1 bg-green-400/10 px-2 py-1 rounded">
-                📱 Uygulamayı Yükle
-            </button>
-
-            <span class="text-slate-600 hidden md:inline">|</span>
-
             <!-- Tema Butonu -->
             <button id="theme-toggle" type="button" class="text-gray-400 hover:bg-gray-700 hover:text-white focus:outline-none focus:ring-2 focus:ring-gray-600 rounded-lg text-sm p-2 transition">
                 <svg id="theme-toggle-light-icon" class="hidden w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z" fill-rule="evenodd" clip-rule="evenodd"></path></svg>
                 <svg id="theme-toggle-dark-icon" class="hidden w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"></path></svg>
             </button>
             
-            <!-- Kullanıcı & Çıkış Linki (Mobilde de Görünür) -->
-            <div class="flex items-center gap-3 border-l border-slate-700 pl-3 ml-1">
-                <a href="profil.php" class="hidden sm:flex flex-col items-end group" title="Profil Ayarları">
-                    <span class="text-slate-300 group-hover:text-white transition capitalize text-xs font-bold"><?= htmlspecialchars($_SESSION['username'] ?? 'User') ?></span>
-                    <span class="text-[10px] text-slate-500 group-hover:text-blue-400 transition">Profil</span>
-                </a>
-                
-                <a href="cikis.php" class="text-red-400 hover:text-white hover:bg-red-600 transition bg-red-500/10 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1" title="Güvenli Çıkış">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                    <span class="hidden sm:inline">Çıkış</span>
-                </a>
+            <div class="relative hidden md:block">
+                <button type="button" data-menu="menu-hesap" aria-expanded="false" aria-controls="menu-hesap" class="px-3 py-2 rounded-lg hover:bg-slate-800 transition text-sm flex items-center gap-1" title="Hesap">
+                    👤 <span class="truncate max-w-[8rem]"><?= htmlspecialchars($_SESSION['username'] ?? '') ?></span> <span class="text-[10px] opacity-60">▼</span>
+                </button>
+                <div id="menu-hesap" class="hidden absolute right-0 top-full mt-2 w-56 p-2 bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50">
+                    <?php menuOgeleri([['profil.php', '👤', 'Profil & Şifre'], ['sehir-sec.php?degistir=1', '📍', 'Konum Değiştir']], $menuSayfa); ?>
+                    <button type="button" class="pwa-install-btn hidden w-full text-left px-3 py-2.5 rounded-lg text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">📱 Uygulamayı Yükle</button>
+                    <a href="cikis.php" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"><span>🔓</span>Çıkış</a>
+                </div>
             </div>
         </div>
     </div>
+</nav>
+
+<!-- ── MOBİL: ALT ÇUBUK VE MENÜ ── -->
+<div id="mobil-menu" class="hidden md:hidden fixed inset-0 z-50 bg-black/60" data-menu-kapat>
+    <div class="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto bg-white dark:bg-slate-800 rounded-t-2xl p-4 pb-8">
+        <div class="flex justify-between items-center mb-3">
+            <span class="font-bold text-slate-800 dark:text-white">👤 <?= htmlspecialchars($_SESSION['username'] ?? '') ?></span>
+            <button type="button" data-menu-kapat class="w-10 h-10 text-2xl text-slate-500 dark:text-slate-300" aria-label="Menüyü kapat">&times;</button>
+        </div>
+        <?php foreach ($menuler as $baslik => $ogeler): ?>
+            <h2 class="text-xs font-bold uppercase text-slate-400 mt-3 mb-1 px-3"><?= $baslik ?></h2>
+            <div class="grid grid-cols-2 gap-1"><?php menuOgeleri($ogeler, $menuSayfa); ?></div>
+        <?php endforeach; ?>
+        <h2 class="text-xs font-bold uppercase text-slate-400 mt-3 mb-1 px-3">Hesap</h2>
+        <div class="grid grid-cols-2 gap-1">
+            <?php menuOgeleri([['profil.php', '👤', 'Profil & Şifre'], ['sehir-sec.php?degistir=1', '📍', 'Konum Değiştir']], $menuSayfa); ?>
+            <a href="cikis.php" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-bold text-red-600 dark:text-red-400"><span>🔓</span>Çıkış</a>
+            <button type="button" class="pwa-install-btn hidden text-left px-3 py-2.5 rounded-lg text-sm text-slate-700 dark:text-slate-200">📱 Uygulamayı Yükle</button>
+        </div>
+    </div>
+</div>
+
+<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 grid grid-cols-5 text-[11px] text-center" aria-label="Alt menü">
+    <?php foreach ([['index.php', '📊', 'Özet'], ['envanter.php', '📦', 'Envanter'], ['urun-ekle.php', '➕', 'Ekle'], ['hizli-tuket.php', '🗑️', 'Tüket']] as $l): ?>
+        <a href="<?= $l[0] ?>" class="py-2 <?= $menuSayfa === $l[0] ? 'text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-900/20' : 'text-slate-600 dark:text-slate-300' ?>">
+            <span class="block text-lg leading-6"><?= $l[1] ?></span><?= $l[2] ?>
+        </a>
+    <?php endforeach; ?>
+    <button type="button" data-menu="mobil-menu" aria-expanded="false" aria-controls="mobil-menu" class="py-2 text-slate-600 dark:text-slate-300">
+        <span class="block text-lg leading-6">☰</span>Menü
+    </button>
 </nav>
 
 <div class="container mx-auto p-4 md:p-6">
@@ -343,6 +388,7 @@ if (!isset($cspNonce)) {
     if (notifBtn && notifMenu) {
         notifBtn.addEventListener('click', function(e) {
             e.stopPropagation();
+            menuleriKapat();
             notifMenu.classList.toggle('hidden');
         });
 
@@ -371,38 +417,25 @@ if (!isset($cspNonce)) {
         });
     }
 
-    // PWA Kurulum Butonu ve beforeinstallprompt Dinleyicisi
-    let deferredPrompt;
-    const installBtn = document.getElementById('pwa-install-btn');
+    // PWA kurulum düğmeleri (masaüstü hesap menüsü ve mobil menü)
+    let deferredPrompt = null;
+    const installBtns = document.querySelectorAll('.pwa-install-btn');
+    const kurulumDugmesi = goster => installBtns.forEach(b => b.classList.toggle('hidden', !goster));
 
-    window.addEventListener('beforeinstallprompt', (e) => {
-        // Tarayıcının varsayılan kurulum çubuğunu gizle
+    window.addEventListener('beforeinstallprompt', e => {
         e.preventDefault();
         deferredPrompt = e;
-        
-        // Kurulum butonumuzu görünür yap
-        if (installBtn) {
-            installBtn.classList.remove('hidden');
-        }
+        kurulumDugmesi(true);
     });
-
-    if (installBtn) {
-        installBtn.addEventListener('click', async () => {
-            if (deferredPrompt) {
-                deferredPrompt.prompt();
-                const { outcome } = await deferredPrompt.userChoice;
-                if (outcome === 'accepted') {
-                    installBtn.classList.add('hidden');
-                }
-                deferredPrompt = null;
-            }
-        });
-    }
-
+    installBtns.forEach(btn => btn.addEventListener('click', async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === 'accepted') kurulumDugmesi(false);
+        deferredPrompt = null;
+    }));
     window.addEventListener('appinstalled', () => {
-        if (installBtn) {
-            installBtn.classList.add('hidden');
-        }
+        kurulumDugmesi(false);
         deferredPrompt = null;
     });
 </script>

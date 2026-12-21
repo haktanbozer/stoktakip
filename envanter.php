@@ -267,10 +267,6 @@ require 'header.php';
 
 ?>
 
-<a href="urun-ekle.php" class="md:hidden fixed bottom-6 right-6 bg-blue-600 text-white w-14 h-14 rounded-full shadow-2xl flex items-center justify-center z-40 hover:scale-110 transition border-2 border-white dark:border-slate-800">
-    <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-</a>
-
 <div class="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
     <h2 class="text-2xl font-bold text-slate-800 dark:text-white transition-colors flex items-center gap-2">
         Stok Envanteri 
@@ -405,7 +401,7 @@ require 'header.php';
     </table>
 </div>
 
-<div class="md:hidden space-y-4 pb-20">
+<div class="md:hidden space-y-4">
     <div id="mobilListe" class="space-y-4"></div>
     <button type="button" id="btnDahaFazla" class="hidden w-full py-3 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-sm">Daha Fazla Göster</button>
     <div id="mobilBos" class="hidden text-center p-8 text-slate-400 dark:text-slate-500">
@@ -708,7 +704,6 @@ const DATA_CITIES = <?= jsVeri($sehirler_tr) ?>;
 const DATA_LOCS   = <?= jsVeri($mekanlar_tr) ?>;
 const DATA_ROOMS  = <?= jsVeri($odalar_tr) ?>;
 const DATA_CABS   = <?= jsVeri($dolaplar_tr) ?>;
-const CSRF_TOKEN  = <?= jsVeri($_SESSION['csrf_token'] ?? '') ?>;
 
 $(document).ready(function() {
     // Ekran genişliğine uygun görünüm ilk ihtiyaç anında yüklenir (ikisi birden değil)
@@ -852,13 +847,15 @@ function updateFilters(parentId, targetType) {
     }
 }
 
-// Stok değiştiren işlemler POST ile ve CSRF anahtarıyla gönderilir
-async function ajaxGonder(islem, alanlar) {
-    const govde = new FormData();
-    govde.append('csrf_token', CSRF_TOKEN);
-    Object.entries(alanlar).forEach(([k, v]) => govde.append(k, v));
-    const res = await fetch('ajax.php?islem=' + islem, { method: 'POST', body: govde });
-    return res.json();
+// Satırdaki ve karttaki miktarı günceller
+function miktariYaz(id, data) {
+    const miktar = parseFloat(data.yeni_miktar);
+    $(`#qty_desk_${id}`).text(`${miktar} ${data.birim}`);
+    $(`#qty_mob_${id}`).html(`${miktar} <span class="text-xs font-normal">${escHtml(data.birim)}</span>`);
+    document.querySelectorAll('.btn-transfer').forEach(btn => {
+        const u = $(btn).data('json');
+        if (u.id === id) u.quantity = miktar;
+    });
 }
 
 async function hizliTuket(btn, id) {
@@ -873,11 +870,8 @@ async function hizliTuket(btn, id) {
         try {
             const data = await ajaxGonder('hizli_tuket', { id, adet });
             if (data.success) {
-                $(`#qty_desk_${id}`).text(`${parseFloat(data.yeni_miktar)} ${data.birim}`);
-                $(`#qty_mob_${id}`).html(`${parseFloat(data.yeni_miktar)} <span class="text-xs font-normal">${escHtml(data.birim)}</span>`);
-                
-                Swal.fire({ icon: 'success', title: 'Güncellendi', toast: true, position: 'top-end', showConfirmButton: false, timer: 1500 });
-                if(data.yeni_miktar <= 0) window.location.reload();
+                miktariYaz(id, data);
+                tuketimBildirimi(data, geri => miktariYaz(id, geri));
             } else {
                 Swal.fire('Hata', data.error, 'error');
             }

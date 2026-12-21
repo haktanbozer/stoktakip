@@ -109,8 +109,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $logDetay = "Dolap eklendi: $isim ($type)";
             }
             
+            // 5. Ad Değiştirme (şehir, mekan, oda, dolap)
+            elseif ($islem === 'ad_degistir') {
+                // tablo => üst kayıt sütunu (aynı üst kayıt altında ad tekrarı engellenir)
+                $ustSutunlar = ['cities' => null, 'locations' => 'city_id', 'rooms' => 'location_id', 'cabinets' => 'room_id'];
+                $tablo = $_POST['hedef_tablo'] ?? '';
+                if (!is_string($tablo) || !array_key_exists($tablo, $ustSutunlar)) throw new Exception("Geçersiz işlem.");
+
+                $stmt = $pdo->prepare("SELECT * FROM $tablo WHERE id = ?");
+                $stmt->execute([$_POST['hedef_id'] ?? '']);
+                $kayit = $stmt->fetch();
+                if (!$kayit) throw new Exception("Kayıt bulunamadı.");
+
+                $ust = $ustSutunlar[$tablo];
+                $check = $pdo->prepare("SELECT COUNT(*) FROM $tablo WHERE name = ? AND id != ?" . ($ust ? " AND $ust = ?" : ''));
+                $check->execute($ust ? [$isim, $kayit['id'], $kayit[$ust]] : [$isim, $kayit['id']]);
+                if ($check->fetchColumn() > 0) throw new Exception("Aynı yerde '$isim' adında başka bir kayıt var.");
+
+                $pdo->prepare("UPDATE $tablo SET name = ? WHERE id = ?")->execute([$isim, $kayit['id']]);
+                if ($tablo === 'cities' && ($_SESSION['aktif_sehir_id'] ?? '') === $kayit['id']) {
+                    $_SESSION['aktif_sehir_ad'] = $isim;
+                }
+                $mesaj = "'{$kayit['name']}' adı '$isim' olarak değiştirildi.";
+                $mesajTuru = 'success';
+                $logIslem = 'GÜNCELLEME';
+                $logDetay = "Ad değiştirildi ($tablo): {$kayit['name']} -> $isim";
+            }
+
             if (function_exists('auditLog') && !empty($logDetay)) {
-                auditLog('EKLEME', $logDetay);
+                auditLog($logIslem ?? 'EKLEME', $logDetay);
             }
         }
 
@@ -234,6 +261,7 @@ require 'header.php';
                                 <tr class="group hover:bg-white dark:hover:bg-slate-700 transition-colors">
                                     <td class="p-3 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($s['name']) ?></td>
                                     <td class="p-3 text-right">
+                                        <button type="button" data-ad-duzenle="Şehir" data-tablo="cities" data-id="<?= htmlspecialchars($s['id']) ?>" data-ad="<?= htmlspecialchars($s['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($s['name']) ?> adını düzenle">✏️</button>
                                         <form method="POST" data-sil="Şehir" data-uyari="Şehri silerseniz bağlı mekanlar ve odalar etkilenecektir!" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cities">
@@ -279,6 +307,7 @@ require 'header.php';
                                     <td class="p-2 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($m['name']) ?></td>
                                     <td class="p-2 text-xs text-blue-500 dark:text-blue-400"><?= htmlspecialchars($m['city_name']) ?></td>
                                     <td class="p-2 text-right">
+                                        <button type="button" data-ad-duzenle="Mekan" data-tablo="locations" data-id="<?= htmlspecialchars($m['id']) ?>" data-ad="<?= htmlspecialchars($m['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($m['name']) ?> adını düzenle">✏️</button>
                                         <form method="POST" data-sil="Mekan" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="locations">
@@ -326,6 +355,7 @@ require 'header.php';
                                         <?= htmlspecialchars($o['loc_name']) ?> <span class="text-blue-500 dark:text-blue-400">(<?= htmlspecialchars($o['city_name']) ?>)</span>
                                     </td>
                                     <td class="p-2 text-right">
+                                        <button type="button" data-ad-duzenle="Oda" data-tablo="rooms" data-id="<?= htmlspecialchars($o['id']) ?>" data-ad="<?= htmlspecialchars($o['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($o['name']) ?> adını düzenle">✏️</button>
                                         <form method="POST" data-sil="Oda" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="rooms">
@@ -405,6 +435,7 @@ require 'header.php';
                                         </span>
                                     </td>
                                     <td class="p-2 text-right">
+                                        <button type="button" data-ad-duzenle="Dolap" data-tablo="cabinets" data-id="<?= htmlspecialchars($d['id']) ?>" data-ad="<?= htmlspecialchars($d['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($d['name']) ?> adını düzenle">✏️</button>
                                         <form method="POST" data-sil="Dolap"<?= (int)$d['urun_sayisi'] > 0 ? ' data-uyari="Dikkat: Bu dolapta ' . (int)$d['urun_sayisi'] . ' adet ürün var!"' : '' ?> class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cabinets">
@@ -426,9 +457,15 @@ require 'header.php';
 </div>
 
 
+<form method="POST" id="adFormu" class="hidden">
+    <?= csrfAlaniniEkle() ?>
+    <input type="hidden" name="islem" value="ad_degistir">
+    <input type="hidden" name="hedef_tablo">
+    <input type="hidden" name="hedef_id">
+    <input type="hidden" name="name">
+</form>
+
 <script nonce="<?= $cspNonce ?>">
-
-
 function confirmDelete(event, itemType, warningText = 'Bu işlem geri alınamaz!') {
     event.preventDefault();
     const form = event.target;
@@ -450,6 +487,26 @@ function confirmDelete(event, itemType, warningText = 'Bu işlem geri alınamaz!
         }
     });
 }
+
+document.querySelectorAll('[data-ad-duzenle]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        const koyu = document.documentElement.classList.contains('dark');
+        const { value: ad } = await Swal.fire({
+            title: btn.dataset.adDuzenle + ' adını düzenle',
+            input: 'text', inputValue: btn.dataset.ad,
+            inputAttributes: { maxlength: 100, autocomplete: 'off' },
+            inputValidator: v => v.trim() ? undefined : 'Ad boş bırakılamaz.',
+            showCancelButton: true, confirmButtonText: 'Kaydet', cancelButtonText: 'İptal',
+            background: koyu ? '#1e293b' : '#fff', color: koyu ? '#fff' : '#0f172a'
+        });
+        if (!ad || ad.trim() === btn.dataset.ad) return;
+        const form = document.getElementById('adFormu');
+        form.elements.hedef_tablo.value = btn.dataset.tablo;
+        form.elements.hedef_id.value = btn.dataset.id;
+        form.elements.name.value = ad.trim();
+        form.submit();
+    });
+});
 
 document.querySelectorAll('form[data-sil]').forEach(form => {
     form.addEventListener('submit', e => confirmDelete(e, form.dataset.sil, form.dataset.uyari));
