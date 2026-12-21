@@ -1,0 +1,62 @@
+name: Testler
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: '7.4', db: 'mysql:5.7' }
+          - { php: '8.3', db: 'mariadb:10.11' }
+          - { php: '8.4', db: 'mysql:8.4' }
+    name: PHP ${{ matrix.php }} / ${{ matrix.db }}
+    services:
+      db:
+        image: ${{ matrix.db }}
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MARIADB_ROOT_PASSWORD: test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest || mariadb-admin ping -h 127.0.0.1 -ptest"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, curl, mbstring, fileinfo, intl
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: testler/package-lock.json
+      - name: PHP söz dizimi
+        run: git ls-files '*.php' | xargs -n1 php -l > /dev/null
+      - name: Test araçlarını kur
+        working-directory: testler
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Uçtan uca testler
+        working-directory: testler
+        env:
+          TEST_DB_PASS: test
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ekran-goruntuleri-php${{ matrix.php }}
+          path: testler/test-results
