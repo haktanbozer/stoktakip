@@ -29,20 +29,8 @@ ini_set('display_errors', 0);
 ini_set('display_startup_errors', 0);
 error_reporting(0);
 
-// 2. PHPMailer Dosyalarını Dahil Et
-$phpMailerYolu = __DIR__ . '/PHPMailer/';
-
-if (!file_exists($phpMailerYolu . 'PHPMailer.php')) {
-    sistemLogla("PHPMailer bulunamadı: " . $phpMailerYolu, 'CRITICAL');
-    die("PHPMailer bulunamadı.");
-}
-
-require $phpMailerYolu . 'Exception.php';
-require $phpMailerYolu . 'PHPMailer.php';
-require $phpMailerYolu . 'SMTP.php';
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception;
+// 2. E-posta
+require_once __DIR__ . '/uygulama/eposta.php';
 
 // --- RAPOR TİPİNİ BELİRLE ---
 // 'skt'        -> Sadece Günlük Son Kullanma Tarihi Raporu
@@ -134,47 +122,11 @@ function urunleriGetir(PDO $pdo, ?array $sehirIdler = null): array {
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-// --- UYGULAMA VE URL AYARLARI ---
-$appUrl = rtrim(getenv('APP_URL') ?: ($_ENV['APP_URL'] ?? ($_SERVER['APP_URL'] ?? 'http://localhost/stok-takip')), '/');
+$appUrl = uygulamaAdresi() ?: 'http://localhost/stok-takip';
 
-// --- SMTP AYARLARI ---
-$smtpHost        = getenv('SMTP_HOST') ?: ($_ENV['SMTP_HOST'] ?? ($_SERVER['SMTP_HOST'] ?? ''));
-$smtpUser        = getenv('SMTP_USER') ?: ($_ENV['SMTP_USER'] ?? ($_SERVER['SMTP_USER'] ?? ''));
-$smtpPass        = getenv('SMTP_PASS') ?: ($_ENV['SMTP_PASS'] ?? ($_SERVER['SMTP_PASS'] ?? ''));
-$smtpPort        = (int)(getenv('SMTP_PORT') ?: ($_ENV['SMTP_PORT'] ?? ($_SERVER['SMTP_PORT'] ?? 587)));
-$smtpSecure      = strtolower(getenv('SMTP_SECURE') ?: ($_ENV['SMTP_SECURE'] ?? ($_SERVER['SMTP_SECURE'] ?? 'tls')));
-$mailFromAddress = getenv('MAIL_FROM_ADDRESS') ?: ($_ENV['MAIL_FROM_ADDRESS'] ?? ($_SERVER['MAIL_FROM_ADDRESS'] ?? $smtpUser));
-$mailFromName    = getenv('MAIL_FROM_NAME') ?: ($_ENV['MAIL_FROM_NAME'] ?? ($_SERVER['MAIL_FROM_NAME'] ?? 'StokTakip Bildirim'));
-
-if (!$smtpHost || !$smtpUser || !$smtpPass) {
-    if (function_exists('sistemLogla')) {
-        sistemLogla("SMTP ortam değişkenleri eksik (.env), cron çalışamadı.", 'CRITICAL');
-    }
+if (!epostaAyarliMi()) {
+    sistemLogla("SMTP ortam değişkenleri eksik (.env), cron çalışamadı.", 'CRITICAL');
     die("SMTP ayarları eksik. Lütfen .env dosyasındaki SMTP_HOST, SMTP_USER, SMTP_PASS alanlarını kontrol edin.");
-}
-
-function createMailer($smtpHost, $smtpUser, $smtpPass, $smtpPort, $smtpSecure = 'tls', $mailFrom = '', $mailFromName = '') {
-    $mail = new PHPMailer(true);
-    $mail->CharSet   = 'UTF-8';
-    $mail->isSMTP();
-    $mail->Host       = $smtpHost;
-    $mail->SMTPAuth   = true;
-    $mail->Username   = $smtpUser;
-    $mail->Password   = $smtpPass;
-    if ($smtpSecure === 'ssl') {
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
-    } elseif ($smtpSecure === 'tls') {
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-    } else {
-        $mail->SMTPSecure = false;
-        $mail->SMTPAutoTLS = false;
-    }
-    $mail->Port       = $smtpPort;
-    $fromAddr = !empty($mailFrom) ? $mailFrom : $smtpUser;
-    $fromName = !empty($mailFromName) ? $mailFromName : 'StokTakip Bildirim';
-    $mail->setFrom($fromAddr, $fromName);
-    $mail->isHTML(true);
-    return $mail;
 }
 
 $toplamGonderilenSkt = 0;
@@ -187,10 +139,9 @@ foreach ($kullanicilar as $kullanici) {
     if (!filter_var($kullanici['email'], FILTER_VALIDATE_EMAIL)) continue;
 
     $sehirIdler = null;
-    if (!empty($kullanici['sehir_idleri'])) {
+    if ($kullanici['role'] !== 'ADMIN') { // Yönetici, uygulamadaki gibi tüm şehirleri alır
+        if (empty($kullanici['sehir_idleri'])) continue;
         $sehirIdler = explode(',', $kullanici['sehir_idleri']);
-    } elseif (($kullanici['role'] ?? '') !== 'ADMIN') {
-        continue;
     }
 
     $urunler = urunleriGetir($pdo, $sehirIdler);
@@ -302,11 +253,7 @@ foreach ($kullanicilar as $kullanici) {
             $konu = "⏳ Günlük SKT Raporu: {$sktUyarisiSayisi} Ürünün Tarihi Yaklaşıyor (" . date('d.m.Y') . ")";
 
             try {
-                $mail = createMailer($smtpHost, $smtpUser, $smtpPass, $smtpPort, $smtpSecure, $mailFromAddress, $mailFromName);
-                $mail->Subject = $konu;
-                $mail->Body    = $sktMailGovde;
-                $mail->addAddress($kullanici['email']);
-                $mail->send();
+                epostaOlustur($kullanici['email'], $konu, $sktMailGovde)->send();
                 $toplamGonderilenSkt++;
 
                 $stmtLog = $pdo->prepare("INSERT INTO notification_logs (id, user_email, subject, content_summary, status) VALUES (UUID(), ?, ?, ?, 'sent')");
@@ -407,11 +354,7 @@ foreach ($kullanicilar as $kullanici) {
             $konu = "🛒 Haftalık Alışveriş Listesi: {$alisverisMaddeSayisi} Ürün İçin Takviye Önerisi (" . date('d.m.Y') . ")";
 
             try {
-                $mail = createMailer($smtpHost, $smtpUser, $smtpPass, $smtpPort, $smtpSecure, $mailFromAddress, $mailFromName);
-                $mail->Subject = $konu;
-                $mail->Body    = $alisverisMailGovde;
-                $mail->addAddress($kullanici['email']);
-                $mail->send();
+                epostaOlustur($kullanici['email'], $konu, $alisverisMailGovde)->send();
                 $toplamGonderilenAlisveris++;
 
                 $stmtLog = $pdo->prepare("INSERT INTO notification_logs (id, user_email, subject, content_summary, status) VALUES (UUID(), ?, ?, ?, 'sent')");

@@ -17,7 +17,7 @@ if (!isset($cspNonce)) {
     <title>Stok Takip Sistemi</title>
     
     <!-- PWA / Mobil Uygulama Destek Etiketleri -->
-    <link rel="manifest" href="/stok-takip/manifest.json">
+    <link rel="manifest" href="manifest.json">
     <meta name="csrf-token" content="<?= htmlspecialchars($_SESSION['csrf_token'] ?? '') ?>">
     <meta name="theme-color" content="#4f46e5">
     <link rel="icon" type="image/png" href="icons/favicon.png">
@@ -402,7 +402,7 @@ function menuOgeleri($ogeler, $aktif) {
     // PWA Service Worker Kaydı
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-            navigator.serviceWorker.register('/stok-takip/sw.js', { scope: '/stok-takip/' })
+            navigator.serviceWorker.register('sw.js', { scope: './' })
                 .then(reg => {
                     reg.addEventListener('updatefound', () => {
                         const newSW = reg.installing;

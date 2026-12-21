@@ -169,6 +169,17 @@ function jsVeri($deger) {
     return json_encode($deger, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
+// Deneme sınırlarında kullanılan istemci anahtarı
+function istemciAnahtari() {
+    $ip  = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    $bin = @inet_pton($ip);
+    // IPv6'da bir kullanıcı koca bir /64 bloğa sahiptir; blok tek istemci sayılır
+    if ($bin !== false && strlen($bin) === 16) {
+        return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8));
+    }
+    return $ip;
+}
+
 // Statik dosya adresi: dosya değişince ?v= değişir, tarayıcı önbelleği eskimez
 function varlik($yol) {
     return $yol . '?v=' . (@filemtime(__DIR__ . '/' . $yol) ?: '1');

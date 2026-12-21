@@ -244,7 +244,7 @@ Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak des
 * **Nginx kullanıyorsanız** `.htaccess` çalışmaz; sunucu ayarına şunu ekleyin:
   ```nginx
   location ~ /\.(?!well-known) { deny all; }
-  location ~ /(logs|sessions|PHPMailer|araclar)/ { deny all; }
+  location ~ /(logs|sessions|PHPMailer|araclar|uygulama|testler)/ { deny all; }
   location ~ /(cekirdek|db|migrations|header|sidebar)\.php$ { deny all; }
   location ~ \.(sql|log|bak|old|lock|md|ini|sh|zip|gz)$ { deny all; }
   ```
@@ -259,6 +259,8 @@ stok-takip/
 ├── icons/                  # PWA mobil uygulama ikonları (72x72 -> 512x512)
 ├── logs/                   # Güvenli sistem ve hata logları (.htaccess ile kilitli)
 ├── assets/                 # Derlenmiş CSS, ortak JS ve yerel kütüphaneler (CDN kullanılmaz)
+├── uygulama/               # Sayfaların ortak kullandığı iş kuralları (web'e kapalı)
+├── testler/                # Uçtan uca testler
 ├── araclar/                # CSS derleme ayarları (yalnızca geliştirme için)
 ├── PHPMailer/              # SMTP e-posta gönderim kütüphanesi (v7.0)
 ├── sessions/               # Güvenli PHP oturum dosyaları
@@ -295,12 +297,17 @@ stok-takip/
 * **Hızlı ekleme:** Barkod en üsttedir. Son kullandığınız dolap o cihazda hatırlanır; **Kaydet ve Yeni Ekle** ile art arda ürün girebilirsiniz.
 * **Geri al:** Tüketimden sonra çıkan bildirimdeki **Geri al** düğmesi işlemi iptal eder (yalnızca işlemi yapan kişi, en geç 10 dakika içinde).
 * **Ad düzenleme:** Şehir, mekan, oda ve dolap adları **Yönetim > Mekan & Dolaplar** sayfasındaki ✏️ düğmesiyle değiştirilir.
+* **Şifremi unuttum:** Giriş ekranındaki bağlantı, 30 dakika geçerli ve tek kullanımlık bir e-posta gönderir. Çalışması için `.env` içinde SMTP ayarları ve doğru bir `APP_URL` gerekir.
 * **Mobil:** Alt çubukta Özet, Envanter, Ekle ve Tüket; diğer her şey **Menü** düğmesindedir.
 
 ---
 
 ## 🧑‍💻 Geliştirme Notları
 
+* **Testler:** `testler/` klasöründeki uçtan uca testler her push'ta GitHub Actions ile PHP 7.4 / 8.3 / 8.4 ve MySQL / MariaDB üzerinde çalışır. Yerelde çalıştırmak için (test veritabanı **silinip yeniden kurulur**, adı `_test` ile bitmelidir):
+  ```bash
+  cd testler && npm install && npx playwright install chromium && TEST_DB_USER=root TEST_DB_PASS=parola npm test
+  ```
 * **CSS:** PHP veya JS dosyalarında yeni bir Tailwind sınıfı kullandığınızda CSS'i yeniden derleyin:
   ```bash
   cd araclar && npm install && npm run css

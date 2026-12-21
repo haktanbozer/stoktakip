@@ -33,7 +33,7 @@ AddDefaultCharset UTF-8
 # .git gibi gizli KLASÖRLERİN içindeki dosyalar (FilesMatch yalnızca dosya adına bakar, klasöre bakmaz)
 <IfModule mod_alias.c>
     RedirectMatch 404 "/\.(?!well-known(/|$))"
-    RedirectMatch 404 "/(logs|sessions|PHPMailer|araclar)(/|$)"
+    RedirectMatch 404 "/(logs|sessions|PHPMailer|araclar|uygulama|testler)(/|$)"
 </IfModule>
 
 # ----------------------------------------------------------------------
@@ -44,7 +44,7 @@ AddDefaultCharset UTF-8
 
     # A. Hassas klasörler (mod_alias kapalıysa ikinci katman)
     RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
-    RewriteRule ^(logs|sessions|PHPMailer|araclar)(/|$) - [F,L,NC]
+    RewriteRule ^(logs|sessions|PHPMailer|araclar|uygulama|testler)(/|$) - [F,L,NC]
 
     # B. HTTPS zorunlu yönlendirme (canlı sunucu)
     RewriteCond %{HTTPS} off

@@ -64,6 +64,8 @@ if (isset($_GET['msg'])) {
         $error = "Hesabınız sistemde bulunamadı veya silinmiş.";
     } elseif ($_GET['msg'] === 'sifre_degisti') {
         $infoMsg = "Şifreniz değiştirildiği için yeniden giriş yapmanız gerekiyor.";
+    } elseif ($_GET['msg'] === 'sifre_yenilendi') {
+        $infoMsg = "Şifreniz yenilendi. Yeni şifrenizle giriş yapabilirsiniz.";
     }
 }
 
@@ -74,16 +76,6 @@ if (isset($_GET['msg'])) {
 const GIRIS_LIMITI    = 3;   // IP + kullanıcı adı başına
 const GIRIS_IP_LIMITI = 20;  // Tek IP'nin toplam denemesi
 const KILIT_DAKIKA    = 30;
-
-function istemciAnahtari() {
-    $ip  = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    $bin = @inet_pton($ip);
-    // IPv6'da bir kullanıcı koca bir /64 bloğa sahiptir; blok tek istemci sayılır
-    if ($bin !== false && strlen($bin) === 16) {
-        return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8));
-    }
-    return $ip;
-}
 
 function kalanKilitDakikasi($pdo, $ip, $kullanici) {
     $stmt = $pdo->prepare("SELECT TIMESTAMPDIFF(SECOND, NOW(), locked_until) FROM login_attempts WHERE ip_address = ? AND username = ? AND locked_until > NOW()");
@@ -230,6 +222,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <input id="remember_me" name="remember_me" type="checkbox" class="h-4 w-4 text-blue-600 dark:bg-slate-700 dark:border-slate-600 focus:ring-blue-500 border-gray-300 rounded">
                     <span class="ml-2 block text-sm text-slate-600 dark:text-slate-300">Beni Hatırla (30 Gün)</span>
                 </label>
+                <a href="sifremi-unuttum.php" class="text-sm text-blue-600 dark:text-blue-400 hover:underline">Şifremi unuttum</a>
             </div>
             <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition shadow-lg shadow-blue-500/30">
                 Giriş Yap

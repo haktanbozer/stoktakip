@@ -72,7 +72,7 @@ if (!empty($_GET['dosya'])) {
 
             // Filtrele
             if (!empty($filtre)) {
-                $icerik = array_filter($icerik, fn($s) => str_contains(strtoupper($s), $filtre));
+                $icerik = array_filter($icerik, fn($s) => strpos(strtoupper($s), $filtre) !== false);
                 $icerik = array_values($icerik);
             }
 
@@ -201,19 +201,19 @@ require 'header.php';
                             // Seviyeye göre renk belirle
                             $renk = 'text-slate-500 dark:text-slate-400';
                             $bg   = '';
-                            if (str_contains($satir, '[CRITICAL]') || str_contains($satir, '[FATAL]')) {
+                            if (strpos($satir, '[CRITICAL]') !== false || strpos($satir, '[FATAL]') !== false) {
                                 $renk = 'text-red-700 dark:text-red-400 font-bold';
                                 $bg   = 'bg-red-50 dark:bg-red-900/20';
-                            } elseif (str_contains($satir, '[SECURITY]')) {
+                            } elseif (strpos($satir, '[SECURITY]') !== false) {
                                 $renk = 'text-purple-700 dark:text-purple-400 font-bold';
                                 $bg   = 'bg-purple-50 dark:bg-purple-900/20';
-                            } elseif (str_contains($satir, '[ERROR]')) {
+                            } elseif (strpos($satir, '[ERROR]') !== false) {
                                 $renk = 'text-orange-700 dark:text-orange-400';
                                 $bg   = 'bg-orange-50 dark:bg-orange-900/10';
-                            } elseif (str_contains($satir, '[WARNING]')) {
+                            } elseif (strpos($satir, '[WARNING]') !== false) {
                                 $renk = 'text-yellow-700 dark:text-yellow-400';
                                 $bg   = 'bg-yellow-50 dark:bg-yellow-900/10';
-                            } elseif (str_contains($satir, '[INFO]')) {
+                            } elseif (strpos($satir, '[INFO]') !== false) {
                                 $renk = 'text-blue-600 dark:text-blue-400';
                             }
                             ?>

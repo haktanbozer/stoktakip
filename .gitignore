@@ -14,3 +14,6 @@ installed.lock
 *.bak
 node_modules/
 .DS_Store
+
+# Testler
+/testler/test-results/

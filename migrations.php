@@ -152,6 +152,23 @@ function migrasyonlariCalistir(PDO $pdo) {
             }
             $pdo->exec("UPDATE app_meta SET deger = '3' WHERE anahtar = 'sema_surumu'");
         }
+
+        if ($surum < 4) {
+            // Şifre sıfırlama bağlantıları (anahtarın kendisi değil, SHA-256 özeti saklanır)
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `password_resets` (
+                `token_hash` CHAR(64) NOT NULL,
+                `user_id`    VARCHAR(50) NULL DEFAULT NULL,
+                `ip_address` VARCHAR(45) NOT NULL,
+                `expires_at` DATETIME NOT NULL,
+                `used_at`    DATETIME NULL DEFAULT NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (`token_hash`),
+                KEY `idx_kullanici` (`user_id`, `created_at`),
+                KEY `idx_ip` (`ip_address`, `created_at`),
+                CONSTRAINT `fk_sifirlama_kullanici` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("UPDATE app_meta SET deger = '4' WHERE anahtar = 'sema_surumu'");
+        }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
     }
