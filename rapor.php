@@ -1,6 +1,7 @@
 <?php
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/rapor.php';
 
 // CSP Nonce Kontrolü
 $cspNonce =$cspNonce ?? '';
@@ -26,8 +27,8 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
     $params[] = $_SESSION['aktif_sehir_id'];
 }
 
-$sql = "SELECT p.name, p.category, p.purchase_date, p.expiry_date, p.is_opened 
-        FROM products p $joinSQL $whereSQL 
+$sql = "SELECT p.id, p.name, p.barcode, p.category, p.sub_category, p.product_type, p.quantity, p.unit, p.purchase_date, p.expiry_date, p.is_opened 
+        FROM products p $joinSQL $whereSQL AND p.quantity > 0
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -40,7 +41,7 @@ $bugun = $bugunTs;
 
 $riskStats = ['expired' => 0, 'critical' => 0, 'warning' => 0, 'safe' => 0];
 $yasStats  = ['new' => 0, 'stable' => 0, 'old' => 0];
-$catStats  = [];
+list($toplamCesit, $catStats) = kategoriDagilimi($urunler);
 $azalanStokSayisi = count(azalanStoklar($pdo));
 
 foreach ($urunler as $u) {
@@ -65,11 +66,6 @@ foreach ($urunler as $u) {
         elseif ($stokGun <= 90) $yasStats['stable']++;
         else $yasStats['old']++;
     }
-
-    // Kategori
-    $cat =$u['category'] ?? 'Diğer';
-    if (!isset($catStats[$cat])) $catStats[$cat] = 0;
-    $catStats[$cat]++;
 }
 
 require 'header.php';
@@ -131,24 +127,35 @@ require 'header.php';
                 </div>
             </div>
 
-            <!-- 3. Kategori Dağılımı -->
+            <!-- 3. Kategori ve Cins Dağılımı -->
             <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 transition-colors">
-                <h3 class="font-bold text-lg text-slate-700 dark:text-white mb-4">3. Kategori Dağılımı</h3>
-                <div class="max-h-60 overflow-y-auto">
-                    <table class="w-full text-sm text-slate-600 dark:text-slate-300">
-                        <thead class="bg-slate-50 dark:bg-slate-700 text-left font-bold text-slate-500 dark:text-slate-400 sticky top-0">
-                            <tr><th class="p-2">Kategori</th><th class="p-2">Adet</th><th class="p-2">Oran</th></tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
-                            <?php foreach($catStats as $cat =>$count): ?>
-                            <tr>
-                                <td class="p-2 font-medium"><?= htmlspecialchars($cat) ?></td>
-                                <td class="p-2 font-bold"><?= $count ?></td>
-                                <td class="p-2 text-slate-400">%<?= $toplamUrun > 0 ? number_format(($count/$toplamUrun)*100, 1) : 0 ?></td>
-                            </tr>
+                <div class="flex justify-between items-start gap-3 mb-4">
+                    <div>
+                        <h3 class="font-bold text-lg text-slate-700 dark:text-white">3. Kategori ve Cins Dağılımı</h3>
+                        <p class="text-xs text-slate-400">Toplam <?= $toplamCesit ?> çeşit ürün. Kategoriye tıklayınca cinsleri açılır.</p>
+                    </div>
+                    <button type="button" id="btnTumunuAc" class="text-xs bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-600 text-indigo-600 dark:text-indigo-400 px-3 py-1.5 rounded-lg font-semibold transition border border-slate-200 dark:border-slate-600 whitespace-nowrap">Tümünü Aç</button>
+                </div>
+                <div id="kategoriListesi" class="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700 text-sm">
+                    <?php foreach ($catStats as $cat => $k): ?>
+                    <details class="group">
+                        <summary class="flex items-center gap-2 p-2.5 cursor-pointer list-none hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                            <span class="text-slate-400 transition-transform group-open:rotate-90">›</span>
+                            <span class="font-semibold text-slate-800 dark:text-white flex-1"><?= htmlspecialchars($cat) ?></span>
+                            <span class="font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap"><?= $k['cesit'] ?> çeşit</span>
+                            <span class="text-slate-400 w-14 text-right">%<?= number_format($k['cesit'] / $toplamCesit * 100, 1) ?></span>
+                        </summary>
+                        <div class="ml-6 mb-2 pl-3 border-l-2 border-indigo-400 space-y-1">
+                            <?php foreach ($k['subs'] as $cins => $c): ?>
+                            <div class="flex justify-between gap-3 text-xs py-1 text-slate-600 dark:text-slate-300">
+                                <b><?= htmlspecialchars($cins) ?></b>
+                                <span class="text-right"><?= $c['cesit'] ?> çeşit · <b class="text-indigo-700 dark:text-indigo-300"><?= htmlspecialchars(miktarMetni($c['miktarlar'])) ?></b></span>
+                            </div>
                             <?php endforeach; ?>
-                        </tbody>
-                    </table>
+                        </div>
+                    </details>
+                    <?php endforeach; ?>
+                    <?php if (!$catStats): ?><p class="p-2 text-slate-400">Stokta ürün yok.</p><?php endif; ?>
                 </div>
             </div>
 
@@ -192,7 +199,12 @@ const SAYFA = <?= jsVeri([
     'toplam' => (int)$toplamUrun,
     'risk' => $riskStats,
     'yas' => $yasStats,
-    'kategoriler' => (object)$catStats,
+    'toplamCesit' => $toplamCesit,
+    'kategoriler' => (object)array_map(function($k) {
+        return ['cesit' => $k['cesit'], 'subs' => (object)array_map(function($c) {
+            return ['cesit' => $c['cesit'], 'kayit' => $c['kayit'], 'miktar' => miktarMetni($c['miktarlar'])];
+        }, $k['subs'])];
+    }, $catStats),
     'konum' => $_SESSION['aktif_sehir_ad'] ?? 'Tum Lokasyonlar',
 ]) ?>;
 </script>

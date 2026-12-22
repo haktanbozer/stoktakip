@@ -1,5 +1,5 @@
 const fs = require('fs');
-const { test, expect, urunEkle, girisYap, ADMIN, URL: adres } = require('../yardimci');
+const { test, expect, sorgu, urunEkle, girisYap, ADMIN, URL: adres } = require('../yardimci');
 
 const SAYFALAR = ['index', 'envanter', 'urun-ekle', 'toplu-ekle', 'hizli-tuket', 'excel-import', 'odalar', 'tuketim-analizi', 'rapor', 'sef', 'profil'];
 const YONETIM = ['admin', 'kategoriler', 'mekan-yonetimi', 'dolap-tipleri', 'bildirim-ayarlari', 'bildirim-gecmisi', 'islem-gecmisi'];
@@ -22,24 +22,42 @@ test('PDF raporları iner', async ({ admin: p }) => {
     }
 });
 
+test('rapor: aynı ürünün farklı dolaplardaki kayıtları tek çeşit sayılır', async ({ admin: p }) => {
+    await sorgu('DELETE FROM products');
+    await urunEkle({ name: 'Çeşit A', barcode: '333', quantity: 2 });
+    await urunEkle({ name: 'çeşit a', quantity: 1.5, unit: 'Litre', cabinet_id: 'cab_pantry' });
+    await urunEkle({ name: 'Çeşit B', quantity: 1 });
+    await urunEkle({ name: 'Biten', quantity: 0 });
+    await p.goto('rapor.php');
+    await expect(p.getByText('Toplam 2 çeşit ürün')).toBeVisible();
+    const cins = p.locator('#kategoriListesi details').first();
+    await expect(cins.getByText('3 Adet + 1.5 Litre')).toBeHidden();
+    await p.click('#btnTumunuAc');
+    await expect(cins.getByText('3 Adet + 1.5 Litre')).toBeVisible();
+});
+
 test('CSV dışa aktarma formül enjeksiyonunu engeller', async ({ admin: p }) => {
     await urunEkle({ name: '=1+1' });
     await p.goto('envanter.php');
     expect(await p.evaluate(() => fetch('excel-export.php').then(r => r.text()))).toContain("'=1+1");
 });
 
-test('PWA: servis çalışanı kurulu klasörde kaydolur, bağlantı yokken çevrimdışı sayfası gelir', async ({ page: p, context }) => {
-    await girisYap(p, ADMIN);
-    await p.goto('index.php');
-    const m = await p.evaluate(() => fetch('manifest.json').then(r => r.json()));
-    expect(JSON.stringify(m)).not.toContain('/stok-takip/');
-    await expect.poll(() => p.evaluate(() => navigator.serviceWorker.ready.then(r => r.active?.state))).toBe('activated');
-    expect(await p.evaluate(() => navigator.serviceWorker.ready.then(r => r.scope))).toBe(adres);
-    await p.reload();
-    await context.setOffline(true);
-    await p.goto('envanter.php');
-    await expect(p).toHaveTitle(/Çevrimdışı/);
-    await context.setOffline(false);
+test.describe('PWA', () => {
+    test.use({ serviceWorkers: 'allow' });
+
+    test('PWA: servis çalışanı kurulu klasörde kaydolur, bağlantı yokken çevrimdışı sayfası gelir', async ({ page: p, context }) => {
+        await girisYap(p, ADMIN);
+        await p.goto('index.php');
+        const m = await p.evaluate(() => fetch('manifest.json').then(r => r.json()));
+        expect(JSON.stringify(m)).not.toContain('/stok-takip/');
+        await expect.poll(() => p.evaluate(() => navigator.serviceWorker.ready.then(r => r.active?.state))).toBe('activated');
+        expect(await p.evaluate(() => navigator.serviceWorker.ready.then(r => r.scope))).toBe(adres);
+        await p.reload();
+        await context.setOffline(true);
+        await p.goto('envanter.php');
+        await expect(p).toHaveTitle(/Çevrimdışı/);
+        await context.setOffline(false);
+    });
 });
 
 test.describe('telefon', () => {

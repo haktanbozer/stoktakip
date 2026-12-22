@@ -1,157 +1,161 @@
-// hizli-tuket.js - Kamera ile barkod okutup tüketme
+// hizli-tuket.js - Barkod, kamera veya isimle ürün bulup stoktan düşme
 
 let html5QrCode = null;
+const el = id => document.getElementById(id);
 
-document.addEventListener('click', e => {
-    if (e.target.closest('.btn-tekrar-ac')) kamerayiTekrarAc();
-    const btn = e.target.closest('.btn-hizli-tuket');
-    if (btn) hizliTuket(btn.dataset.id);
-});
-
-document.addEventListener('DOMContentLoaded', () => {
-    baslatKamera();
-});
-
-function baslatKamera() {
-    document.getElementById('resultCard').classList.add('hidden');
-    document.getElementById('scannerContainer').classList.remove('hidden');
-    document.getElementById('statusText').textContent = 'Kamera başlatılıyor...';
-    document.getElementById('statusText').className = 'text-center text-sm font-bold text-slate-600 dark:text-slate-400 mb-4';
-
-    Html5Qrcode.getCameras().then(devices => {
-        if (devices && devices.length) {
-            let cameraId = devices[0].id;
-            for (let i = 0; i < devices.length; i++) {
-                if (devices[i].label.toLowerCase().includes('back') || devices[i].label.toLowerCase().includes('arka')) {
-                    cameraId = devices[i].id;
-                    break;
-                }
-            }
-            
-            html5QrCode = new Html5Qrcode("reader");
-            html5QrCode.start(
-                cameraId,
-                { fps: 10, qrbox: { width: 250, height: 150 } },
-                (decodedText) => {
-                    kameraDurdur();
-                    stokSorgula(decodedText);
-                },
-                () => {}
-            ).catch(err => {
-                const errSpan1 = document.createElement('span'); errSpan1.className = 'text-red-500'; errSpan1.textContent = 'Kamera Hatası: ' + String(err); document.getElementById('statusText').replaceChildren(errSpan1);
-            });
-        } else {
-            const errSpan2 = document.createElement('span'); errSpan2.className = 'text-red-500'; errSpan2.textContent = 'Kamera bulunamadı!'; document.getElementById('statusText').replaceChildren(errSpan2);
-        }
-    }).catch(err => {
-        const errSpan3 = document.createElement('span'); errSpan3.className = 'text-red-500'; errSpan3.textContent = 'Kamera İzni Reddedildi: ' + String(err.message); document.getElementById('statusText').replaceChildren(errSpan3);
-    });
+function durumYaz(metin, renk = 'text-slate-500 dark:text-slate-400') {
+    el('statusText').className = `text-center text-sm font-semibold mb-4 min-h-[20px] ${renk}`;
+    el('statusText').textContent = metin;
 }
 
-function kameraDurdur() {
-    if (html5QrCode) {
-        html5QrCode.stop().catch(()=>{}).finally(()=>{ html5QrCode = null; });
-    }
-    document.getElementById('scannerContainer').classList.add('hidden');
-}
-
-function kamerayiTekrarAc() {
-    baslatKamera();
-}
-
-function escHtml(unsafe) {
-    return (unsafe || '').toString()
-         .replace(/&/g, "&amp;")
-         .replace(/</g, "&lt;")
-         .replace(/>/g, "&gt;")
-         .replace(/"/g, "&quot;")
-         .replace(/'/g, "&#039;");
-}
-
-async function stokSorgula(barkod) {
-    document.getElementById('statusText').innerHTML = `<span class="text-blue-500">🔍 Stoklar aranıyor... (${escHtml(barkod)})</span>`;
-    
+// ── STOKTA ARAMA ── kriter: { barkod } veya { q }
+async function stokSorgula(kriter) {
+    durumYaz(`🔍 "${kriter.barkod || kriter.q}" aranıyor...`, 'text-blue-600 dark:text-blue-400');
+    el('resultCard').classList.add('hidden');
     try {
-        const res = await fetch(`ajax.php?islem=barkodla_stok_bul&barkod=${encodeURIComponent(barkod)}`);
-        const data = await res.json();
-        
-        if (data.length > 0) {
-            document.getElementById('statusText').textContent = '';
-            document.getElementById('resultCard').classList.remove('hidden');
-            
-            const list = document.getElementById('productList');
-            list.innerHTML = '';
-            
-            data.forEach(urun => {
-                const konum = `${escHtml(urun.city_name)} > ${escHtml(urun.loc_name)} > ${escHtml(urun.room_name)} > ${escHtml(urun.cab_name)}`;
-                const isOpenedBadge = (urun.is_opened == 1) 
-                    ? '<span class="inline-block bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-700">⚠️ Açık Paket (Önce Bitir)</span>' 
-                    : '';
-                const sktMetni = urun.expiry_date 
-                    ? `<span class="text-xs text-slate-500 dark:text-slate-400">SKT: <strong>${escHtml(urun.expiry_date)}</strong></span>` 
-                    : '<span class="text-xs text-slate-400 italic">SKT Yok</span>';
-                const cinsiMetni = urun.product_type 
-                    ? `<span class="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold mr-1">🏷️ ${escHtml(urun.product_type)}</span>` 
-                    : '';
-
-                list.innerHTML += `
-                    <div class="bg-white dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700 flex justify-between items-center gap-2 shadow-sm ${urun.is_opened == 1 ? 'border-l-4 border-l-amber-500' : ''}" id="urun_satir_${escHtml(urun.id)}">
-                        <div class="space-y-1">
-                            <div class="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-1.5 flex-wrap">
-                                ${cinsiMetni}
-                                <span>${escHtml(urun.name)}</span>
-                                ${urun.brand ? '<span class="text-xs text-slate-400 font-normal">('+escHtml(urun.brand)+')</span>' : ''}
-                            </div>
-                            <div class="flex items-center gap-2 flex-wrap text-[10px]">
-                                ${isOpenedBadge}
-                                ${sktMetni}
-                            </div>
-                            <div class="text-[10px] text-slate-500 dark:text-slate-400">📍 ${konum}</div>
-                            <div class="text-[10px] text-slate-500 dark:text-slate-400">Mevcut: <strong class="kalan-miktar text-blue-600 dark:text-blue-400">${parseFloat(urun.quantity)} ${escHtml(urun.unit)}</strong></div>
-                        </div>
-                        <button type="button" data-id="${escHtml(urun.id)}" class="btn-hizli-tuket bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold transition shadow whitespace-nowrap shrink-0">
-                            🗑️ Tüket (-1)
-                        </button>
-                    </div>
-                `;
-            });
-        } else {
-            document.getElementById('statusText').innerHTML = `
-                <span class="text-amber-600 dark:text-amber-400 block mb-2">⚠️ Bu barkoda sahip stokta ürün bulunamadı.</span>
-                <button type="button" class="btn-tekrar-ac bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white px-4 py-1.5 rounded-lg text-xs font-bold">Tekrar Dene</button>
-            `;
-        }
-    } catch (e) {
-        document.getElementById('statusText').innerHTML = `<span class="text-red-500">Bağlantı hatası oluştu.</span>`;
-    }
-}
-
-async function hizliTuket(id) {
-    const satir = document.getElementById('urun_satir_' + id);
-    const btn = satir.querySelector('.btn-hizli-tuket');
-    btn.disabled = true; // Çift dokunmayı önle
-
-    try {
-        const sonuc = await ajaxGonder('hizli_tuket', { id, adet: 1 });
-        if (!sonuc.success) {
-            btn.disabled = false;
-            Swal.fire('Hata', sonuc.error || 'Bir sorun oluştu.', 'error');
+        const res = await fetch('ajax.php?islem=barkodla_stok_bul&' + new URLSearchParams(kriter));
+        const urunler = await res.json();
+        if (!Array.isArray(urunler)) throw new Error('Beklenmeyen yanıt');
+        if (!urunler.length) {
+            durumYaz('⚠️ Stokta eşleşen ürün bulunamadı.', 'text-amber-600 dark:text-amber-400');
             return;
         }
-        satiriGuncelle(satir, sonuc);
-        tuketimBildirimi(sonuc, geri => satiriGuncelle(satir, geri));
+        durumYaz(urunler.length === 50 ? 'İlk 50 sonuç gösteriliyor, aramayı daraltabilirsiniz.' : '');
+        el('urunAdetSayisi').textContent = urunler.length;
+        el('productList').innerHTML = urunler.map(urunKarti).join('');
+        el('resultCard').classList.remove('hidden');
     } catch (e) {
-        btn.disabled = false;
-        Swal.fire('Hata', 'Bağlantı hatası.', 'error');
+        console.error(e);
+        durumYaz('Sunucuyla bağlantı kurulamadı.', 'text-red-500');
     }
 }
 
-// Kalan miktarı yazar; stok bitince düğme kapanır
-function satiriGuncelle(satir, data) {
-    const miktar = parseFloat(data.yeni_miktar);
-    const btn = satir.querySelector('.btn-hizli-tuket');
-    satir.querySelector('.kalan-miktar').textContent = `${miktar} ${data.birim}`;
-    satir.classList.toggle('opacity-50', miktar <= 0);
-    btn.disabled = miktar <= 0;
-    btn.textContent = miktar <= 0 ? '✅ Bitti' : '🗑️ Tüket (-1)';
+function sktMetni(tarih) {
+    if (!tarih) return '<span class="text-xs text-slate-400 italic">SKT Yok</span>';
+    const [y, a, g] = tarih.split('-').map(Number);
+    const fark = Math.round((new Date(y, a - 1, g) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+    const renk = fark < 0 ? 'text-red-600 dark:text-red-400 font-bold' : fark <= 7 ? 'text-orange-600 dark:text-orange-400 font-bold' : 'text-green-600 dark:text-green-400';
+    const bilgi = fark < 0 ? `${-fark} gün geçti` : fark === 0 ? 'bugün' : `${fark} gün kaldı`;
+    return `<span class="text-xs ${renk}">SKT: ${escHtml(tarih.split('-').reverse().join('.'))} (${bilgi})</span>`;
 }
+
+function urunKarti(u) {
+    const id = escHtml(u.id);
+    const konum = [u.city_name, u.loc_name, u.room_name, u.cab_name].filter(Boolean).join(' › ');
+    const acik = u.is_opened == 1;
+    return `
+        <div id="urun_satir_${id}" data-id="${id}" data-ad="${escHtml(u.name)}" data-birim="${escHtml(u.unit)}" data-mevcut="${parseFloat(u.quantity)}"
+            class="urun-karti bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 transition ${acik ? 'border-l-4 border-l-amber-500' : ''}">
+            <div class="space-y-1.5 flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    ${u.product_type ? `<span class="text-[11px] text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 font-semibold px-2 py-0.5 rounded">🏷️ ${escHtml(u.product_type)}</span>` : ''}
+                    <span class="font-bold text-slate-800 dark:text-white text-base">${escHtml(u.name)}</span>
+                    ${u.brand ? `<span class="text-xs text-slate-400">(${escHtml(u.brand)})</span>` : ''}
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    ${acik ? '<span class="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[11px] font-bold px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700">⚠️ Açık Paket (Önce Bitir)</span>' : ''}
+                    ${sktMetni(u.expiry_date)}
+                </div>
+                <div class="text-xs text-slate-500 dark:text-slate-400">📍 ${escHtml(konum)}</div>
+                <div class="text-xs text-slate-600 dark:text-slate-300">📊 Kalan Stok: <span class="kalan-miktar text-blue-600 dark:text-blue-400 font-black text-sm">${parseFloat(u.quantity)} ${escHtml(u.unit)}</span></div>
+            </div>
+            <div class="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                <button type="button" class="btn-hizli-tuket flex-1 sm:flex-none bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-lg text-xs font-bold transition shadow-sm whitespace-nowrap">Tüket (-1)</button>
+                <button type="button" class="btn-ozel-tuket bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 text-slate-700 dark:text-white px-2.5 py-2.5 rounded-lg text-xs font-bold transition border border-slate-200 dark:border-slate-600 whitespace-nowrap" title="Farklı miktar tüket">✎ Miktar</button>
+            </div>
+        </div>`;
+}
+
+// ── STOKTAN DÜŞME ──
+async function stoktanDus(kart, adet) {
+    const dugmeler = kart.querySelectorAll('button');
+    dugmeler.forEach(b => { b.disabled = true; }); // Çift dokunmayı önle
+    try {
+        const sonuc = await ajaxGonder('hizli_tuket', { id: kart.dataset.id, adet });
+        if (!sonuc.success) {
+            dugmeler.forEach(b => { b.disabled = false; });
+            Swal.fire('Hata', sonuc.error || 'İşlem başarısız.', 'error');
+            return;
+        }
+        kartiGuncelle(kart, sonuc);
+        tuketimBildirimi(sonuc, geri => kartiGuncelle(kart, geri));
+    } catch (e) {
+        console.error(e);
+        dugmeler.forEach(b => { b.disabled = false; });
+        Swal.fire('Hata', 'Bağlantı hatası oluştu.', 'error');
+    }
+}
+
+// Kalan miktarı yazar; stok bitince düğmeler kapanır
+function kartiGuncelle(kart, data) {
+    const miktar = parseFloat(data.yeni_miktar);
+    kart.dataset.mevcut = miktar;
+    kart.querySelector('.kalan-miktar').textContent = `${miktar} ${data.birim}`;
+    kart.classList.toggle('opacity-50', miktar <= 0);
+    kart.querySelectorAll('button').forEach(b => { b.disabled = miktar <= 0; });
+    kart.querySelector('.btn-hizli-tuket').textContent = miktar <= 0 ? '✅ Bitti' : 'Tüket (-1)';
+}
+
+async function ozelMiktar(kart) {
+    const { ad, birim, mevcut } = kart.dataset;
+    const koyu = document.documentElement.classList.contains('dark');
+    const { value: adet } = await Swal.fire({
+        titleText: ad, input: 'number', inputLabel: `Kaç ${escHtml(birim)} tüketildi? (Mevcut: ${escHtml(mevcut)})`, inputValue: 1,
+        inputAttributes: { min: 0.01, max: mevcut, step: 0.01 },
+        showCancelButton: true, confirmButtonText: 'Tüket', cancelButtonText: 'İptal', confirmButtonColor: '#dc2626',
+        background: koyu ? '#1e293b' : '#fff', color: koyu ? '#fff' : '#0f172a'
+    });
+    if (parseFloat(adet) > 0) stoktanDus(kart, adet);
+}
+
+// ── KAMERA ──
+async function kameraAc() {
+    el('scannerContainer').classList.remove('hidden');
+    el('kameraBtnMetin').textContent = 'Kapat';
+    durumYaz('Kamera başlatılıyor...');
+    const ayar = { fps: 10, qrbox: { width: 250, height: 160 } };
+    const okundu = kod => { kameraKapat(); el('barcodeInput').value = kod; stokSorgula({ barkod: kod }); };
+    html5QrCode = new Html5Qrcode('reader');
+    try {
+        try {
+            await html5QrCode.start({ facingMode: 'environment' }, ayar, okundu, () => {});
+        } catch (e) {
+            // Arka kamera doğrudan açılamazsa listeden seç
+            const kameralar = await Html5Qrcode.getCameras();
+            if (!kameralar.length) throw new Error('Cihazda kamera bulunamadı.');
+            const arka = kameralar.find(k => /back|arka/i.test(k.label)) || kameralar[0];
+            await html5QrCode.start(arka.id, ayar, okundu, () => {});
+        }
+        durumYaz('');
+    } catch (e) {
+        kameraKapat();
+        durumYaz('Kamera açılamadı: ' + (e.message || e), 'text-red-500');
+    }
+}
+
+function kameraKapat() {
+    if (html5QrCode) {
+        const k = html5QrCode;
+        html5QrCode = null;
+        try { k.stop().catch(() => {}); } catch (e) { /* kamera hiç başlamamış */ }
+    }
+    el('scannerContainer').classList.add('hidden');
+    el('kameraBtnMetin').textContent = 'Kamera';
+}
+
+// ── OLAYLAR ──
+function ara(girdiId, alan) {
+    const deger = el(girdiId).value.trim();
+    if (deger) stokSorgula({ [alan]: deger }); else el(girdiId).focus();
+}
+el('btnKameraToggle').addEventListener('click', () => { if (html5QrCode) { kameraKapat(); durumYaz(''); } else kameraAc(); });
+el('btnKameraKapat').addEventListener('click', () => { kameraKapat(); durumYaz(''); });
+[['barcodeInput', 'btnBarkodSorgula', 'barkod'], ['nameSearchInput', 'btnIsimAra', 'q']].forEach(([girdi, dugme, alan]) => {
+    el(dugme).addEventListener('click', () => ara(girdi, alan));
+    el(girdi).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ara(girdi, alan); } });
+});
+el('productList').addEventListener('click', e => {
+    const kart = e.target.closest('.urun-karti');
+    if (e.target.closest('.btn-hizli-tuket')) stoktanDus(kart, 1);
+    else if (e.target.closest('.btn-ozel-tuket')) ozelMiktar(kart);
+});

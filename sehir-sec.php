@@ -56,7 +56,7 @@ if ($userRole === 'ADMIN') {
         LEFT JOIN locations l ON l.city_id = c.id
         LEFT JOIN rooms r ON r.location_id = l.id
         LEFT JOIN cabinets cab ON cab.room_id = r.id
-        LEFT JOIN products p ON p.cabinet_id = cab.id
+        LEFT JOIN products p ON p.cabinet_id = cab.id AND p.quantity > 0
         GROUP BY c.id
         ORDER BY c.name ASC
     ";
@@ -69,7 +69,7 @@ if ($userRole === 'ADMIN') {
         LEFT JOIN locations l ON l.city_id = c.id
         LEFT JOIN rooms r ON r.location_id = l.id
         LEFT JOIN cabinets cab ON cab.room_id = r.id
-        LEFT JOIN products p ON p.cabinet_id = cab.id
+        LEFT JOIN products p ON p.cabinet_id = cab.id AND p.quantity > 0
         WHERE uca.user_id = ?
         GROUP BY c.id
         ORDER BY c.name ASC

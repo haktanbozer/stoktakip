@@ -26,7 +26,7 @@ test('beni hatırla: oturum bitince giriş sürer, çıkışta biter', async ({ 
     await page.check('#remember_me');
     await page.click('button[type=submit]');
     await expect(page).toHaveURL(/index\.php/);
-    await context.clearCookies({ name: 'PHPSESSID' });
+    await context.clearCookies({ name: 'STOK_SESSID' });
     await page.goto('login.php');
     await expect(page).toHaveURL(/index\.php/);
     await page.goto('cikis.php');

@@ -25,15 +25,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new Exception("Bu dolaba ürün ekleme yetkiniz bulunmamaktadır.");
         }
 
-        urunOlustur($pdo, $urun);
-        auditLog('EKLEME', "{$urun['name']} ({$urun['quantity']} {$urun['unit']}) sisteme eklendi. Dolap: $dolapAdi");
+        $sonuc = urunEkle($pdo, $urun);
+        if ($sonuc['birlesti']) {
+            auditLog('GÜNCELLEME', "{$urun['name']} ({$urun['quantity']} {$urun['unit']}) mevcut stoğa eklendi. Toplam: {$sonuc['toplam']} {$urun['unit']}. Dolap: $dolapAdi");
+        } else {
+            auditLog('EKLEME', "{$urun['name']} ({$urun['quantity']} {$urun['unit']}) sisteme eklendi. Dolap: $dolapAdi");
+        }
 
         if (isset($_POST['devam'])) {
-            $_SESSION['son_eklenen'] = "{$urun['name']} ($dolapAdi)";
+            $_SESSION['son_eklenen'] = "{$urun['name']} ($dolapAdi" . ($sonuc['birlesti'] ? ", mevcut stok {$sonuc['toplam']} {$urun['unit']} oldu" : '') . ")";
             header("Location: urun-ekle.php");
             exit;
         }
-        header("Location: envanter.php?durum=basarili");
+        header("Location: envanter.php?durum=" . ($sonuc['birlesti'] ? 'birlestirildi' : 'eklendi'));
         exit;
     } catch (PDOException $e) {
         sistemLogla("Ürün Ekleme PDO Hatası: " . $e->getMessage(), 'ERROR');

@@ -275,3 +275,10 @@ $('#btnCinsOzetiAc').on('click', async function() {
 $('#btnCinsModalKapat, .cins-modal-kapat').on('click', function() {
     $('#cinsOzetModal').addClass('hidden');
 });
+
+// Ürün ekleme sonrası bilgi
+const eklemeSonucu = { birlestirildi: 'Aynı ürün bu dolapta zaten vardı, miktarı artırıldı.', eklendi: 'Ürün envantere eklendi.' }[new URLSearchParams(location.search).get('durum')];
+if (eklemeSonucu) {
+    Swal.fire({ toast: true, position: 'top', icon: 'success', title: eklemeSonucu, showConfirmButton: false, timer: 4000 });
+    history.replaceState(null, '', location.pathname);
+}

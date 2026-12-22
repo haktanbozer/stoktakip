@@ -39,7 +39,7 @@ $userId    = $_SESSION['user_id'] ?? '';
 $cityParam = $_SESSION['aktif_sehir_id'] ?? null;
 
 // Adres çubuğundan dizi gelirse (?q[]=x) yok say
-foreach (['q', 'cat', 'sub_cat', 'filter_location_id', 'filter_room_id', 'filter_cabinet_id'] as $anahtar) {
+foreach (['q', 'cat', 'sub_cat', 'filter_location_id', 'filter_room_id', 'filter_cabinet_id', 'tukenen'] as $anahtar) {
     if (isset($_GET[$anahtar]) && !is_string($_GET[$anahtar])) unset($_GET[$anahtar]);
 }
 
@@ -126,6 +126,14 @@ if (!$isAdmin) {
 
     }
 }
+// Biten ürünler listede görünmez; ayrı görünümden incelenir veya silinir
+list($sehirKosulu, $sehirParams) = gorunenSehirKosulu();
+$stmtBiten = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets c ON p.cabinet_id = c.id JOIN rooms r ON c.room_id = r.id
+    JOIN locations l ON r.location_id = l.id WHERE p.quantity <= 0 AND $sehirKosulu");
+$stmtBiten->execute($sehirParams);
+$bitenSayisi = (int)$stmtBiten->fetchColumn();
+$bitenGorunumu = !empty($_GET['tukenen']);
+
 $sayfaDataTables = true;
 require 'header.php';
 
@@ -133,7 +141,7 @@ require 'header.php';
 
 <div class="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
     <h2 class="text-2xl font-bold text-slate-800 dark:text-white transition-colors flex items-center gap-2">
-        Stok Envanteri 
+        <?= $bitenGorunumu ? 'Tükenen Ürünler' : 'Stok Envanteri' ?>
         <?php if(isset($_SESSION['aktif_sehir_ad'])): ?>
             <span class="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full dark:bg-blue-900 dark:text-blue-300 font-normal">
                 <?= htmlspecialchars($_SESSION['aktif_sehir_ad']) ?>
@@ -145,6 +153,11 @@ require 'header.php';
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
             <span>🏷️ Cins Özeti</span>
         </button>
+        <?php if ($bitenGorunumu): ?>
+            <a href="envanter.php" class="bg-slate-800 text-white px-3 py-2 rounded-lg text-sm font-bold">← Envantere Dön</a>
+        <?php elseif ($bitenSayisi > 0): ?>
+            <a href="envanter.php?tukenen=1" class="bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600 px-3 py-2 rounded-lg transition text-sm font-bold border border-slate-200 dark:border-slate-600 shadow-sm" title="Biten ürünler: artık almayacaklarınızı buradan silebilirsiniz">Tükenenler (<?= $bitenSayisi ?>)</a>
+        <?php endif; ?>
         <a href="excel-export.php" class="bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600 px-3 py-2 rounded-lg transition items-center gap-2 flex text-sm font-bold border border-slate-200 dark:border-slate-600 shadow-sm" title="Envanteri İndir (CSV)">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span class="hidden md:inline">İndir</span>

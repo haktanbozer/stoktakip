@@ -95,7 +95,7 @@ const test = temel.extend({
 function izle(sayfa, sorunlar) {
     sayfa.on('pageerror', e => sorunlar.push('JS: ' + e.message));
     sayfa.on('console', m => { if (m.type() === 'error') sorunlar.push('Konsol: ' + m.text()); });
-    sayfa.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(ayar.URL)) sorunlar.push('Dış istek: ' + r.url()); });
+    sayfa.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(ayar.URL) && !r.url().startsWith('https://world.openfoodfacts.org/')) sorunlar.push('Dış istek: ' + r.url()); });
 }
 
 module.exports = { test, expect, sorgu, deger, kapat, urunEkle, bildirimTazele, girisYap, smtpSunucusu, izle, ...ayar };

@@ -9,6 +9,32 @@ function kolonVarMi(PDO $pdo, $tablo, $kolon) {
     return $stmt->fetchColumn() > 0;
 }
 
+// Yeni sütunlar, karşılaştırılacakları sütunla aynı harmanlamayı (collation) kullanmalı;
+// yoksa farklı kurulumlarda "Illegal mix of collations" hatası oluşur.
+function harmanlama(PDO $pdo, $tablo, $kolon) {
+    $stmt = $pdo->prepare("SELECT CHARACTER_SET_NAME, COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?");
+    $stmt->execute([$tablo, $kolon]);
+    $s = $stmt->fetch(PDO::FETCH_NUM);
+    return $s && $s[0] ? "CHARACTER SET {$s[0]} COLLATE {$s[1]}" : "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
+}
+
+// Yedekten dönme gibi nedenlerle PRIMARY KEY / AUTO_INCREMENT özelliğini yitirmiş sayaç tablolarını onarır
+function sayacOnar(PDO $pdo, $tablo) {
+    $stmt = $pdo->prepare("SELECT EXTRA, COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'id'");
+    $stmt->execute([$tablo]);
+    $s = $stmt->fetch(PDO::FETCH_NUM);
+    if (!$s || stripos($s[0], 'auto_increment') !== false) return;
+    // Bu id'lere başka tablo bağlı değildir; yinelenen veya 0 olanlar güvenle yeniden numaralanır
+    if ($s[1] === 'PRI') {
+        $pdo->exec("UPDATE `$tablo` SET id = (SELECT m FROM (SELECT COALESCE(MAX(id), 0) + 1 AS m FROM `$tablo`) x) WHERE id = 0");
+        $pdo->exec("ALTER TABLE `$tablo` MODIFY `id` INT NOT NULL AUTO_INCREMENT");
+    } else {
+        $pdo->exec("ALTER TABLE `$tablo` DROP COLUMN `id`");
+        $pdo->exec("ALTER TABLE `$tablo` ADD COLUMN `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY FIRST");
+    }
+    sistemLogla("Tablo sayacı onarıldı: $tablo", 'INFO');
+}
+
 // Başarısız olursa uygulamayı durdurmayan adımlar (loglanır)
 function migrasyonDene(PDO $pdo, $sql) {
     try {
@@ -29,6 +55,12 @@ function migrasyonlariCalistir(PDO $pdo) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         $surum = (int)$pdo->query("SELECT deger FROM app_meta WHERE anahtar = 'sema_surumu'")->fetchColumn();
+
+        if ($surum < 6) {
+            foreach (['consumption_history', 'audit_logs', 'user_city_assignments', 'login_attempts'] as $tablo) {
+                sayacOnar($pdo, $tablo);
+            }
+        }
 
         if ($surum < 1) {
             $pdo->exec("CREATE TABLE IF NOT EXISTS login_attempts (
@@ -110,8 +142,8 @@ function migrasyonlariCalistir(PDO $pdo) {
             if (!kolonVarMi($pdo, 'notifications', 'tur')) {
                 $pdo->exec("ALTER TABLE `notifications`
                     ADD COLUMN `tur` VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'skt' AFTER `id`,
-                    ADD COLUMN `grup` VARCHAR(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `tur`,
-                    ADD COLUMN `city_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `grup`,
+                    ADD COLUMN `grup` VARCHAR(60) " . harmanlama($pdo, 'product_types', 'id') . " NULL DEFAULT NULL AFTER `tur`,
+                    ADD COLUMN `city_id` VARCHAR(50) " . harmanlama($pdo, 'cities', 'id') . " NULL DEFAULT NULL AFTER `grup`,
                     ADD INDEX `idx_grup_sehir` (`grup`, `city_id`)");
             }
 
@@ -121,7 +153,7 @@ function migrasyonlariCalistir(PDO $pdo) {
                     ADD COLUMN `urun_adi` VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `product_id`,
                     ADD COLUMN `marka` VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `urun_adi`,
                     ADD COLUMN `birim` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `marka`,
-                    ADD COLUMN `city_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `birim`");
+                    ADD COLUMN `city_id` VARCHAR(50) " . harmanlama($pdo, 'cities', 'id') . " NULL DEFAULT NULL AFTER `birim`");
             }
             $pdo->exec("UPDATE consumption_history ch
                 JOIN products p ON ch.product_id = p.id
@@ -136,9 +168,10 @@ function migrasyonlariCalistir(PDO $pdo) {
                   AND REFERENCED_TABLE_NAME = 'products' AND DELETE_RULE = 'CASCADE'")->fetchColumn();
             if ($fk) {
                 $pdo->exec("ALTER TABLE `consumption_history` DROP FOREIGN KEY `" . str_replace('`', '``', $fk) . "`");
-                $pdo->exec("ALTER TABLE `consumption_history` MODIFY COLUMN `product_id` VARCHAR(50) NULL DEFAULT NULL");
-                $pdo->exec("ALTER TABLE `consumption_history` ADD CONSTRAINT `fk_tuketim_urun` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE SET NULL");
             }
+            $pdo->exec("ALTER TABLE `consumption_history` MODIFY COLUMN `product_id` VARCHAR(50) " . harmanlama($pdo, 'products', 'id') . " NULL DEFAULT NULL");
+            $pdo->exec("UPDATE consumption_history ch LEFT JOIN products p ON ch.product_id = p.id SET ch.product_id = NULL WHERE p.id IS NULL");
+            migrasyonDene($pdo, "ALTER TABLE `consumption_history` ADD CONSTRAINT `fk_tuketim_urun` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE SET NULL");
 
             $pdo->exec("UPDATE app_meta SET deger = '0' WHERE anahtar = 'bildirim_son'");
             $pdo->exec("UPDATE app_meta SET deger = '2' WHERE anahtar = 'sema_surumu'");
@@ -148,7 +181,7 @@ function migrasyonlariCalistir(PDO $pdo) {
             // Tüketimi kimin yaptığı: "Geri al" yalnızca işlemi yapan kişiye açıktır
             if (!kolonVarMi($pdo, 'consumption_history', 'user_id')) {
                 $pdo->exec("ALTER TABLE `consumption_history`
-                    ADD COLUMN `user_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `city_id`");
+                    ADD COLUMN `user_id` VARCHAR(50) " . harmanlama($pdo, 'users', 'id') . " NULL DEFAULT NULL AFTER `city_id`");
             }
             $pdo->exec("UPDATE app_meta SET deger = '3' WHERE anahtar = 'sema_surumu'");
         }
@@ -157,7 +190,7 @@ function migrasyonlariCalistir(PDO $pdo) {
             // Şifre sıfırlama bağlantıları (anahtarın kendisi değil, SHA-256 özeti saklanır)
             $pdo->exec("CREATE TABLE IF NOT EXISTS `password_resets` (
                 `token_hash` CHAR(64) NOT NULL,
-                `user_id`    VARCHAR(50) NULL DEFAULT NULL,
+                `user_id`    VARCHAR(50) " . harmanlama($pdo, 'users', 'id') . " NULL DEFAULT NULL,
                 `ip_address` VARCHAR(45) NOT NULL,
                 `expires_at` DATETIME NOT NULL,
                 `used_at`    DATETIME NULL DEFAULT NULL,
@@ -174,13 +207,36 @@ function migrasyonlariCalistir(PDO $pdo) {
             // Kategori bağı ad yerine kimlikle kurulur; ad değişince kayıtlar kopmaz
             foreach (['products', 'product_types'] as $tablo) {
                 if (!kolonVarMi($pdo, $tablo, 'category_id')) {
-                    $pdo->exec("ALTER TABLE `$tablo` ADD COLUMN `category_id` VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL AFTER `category`");
+                    $pdo->exec("ALTER TABLE `$tablo` ADD COLUMN `category_id` VARCHAR(50) " . harmanlama($pdo, 'categories', 'id') . " NULL DEFAULT NULL AFTER `category`");
                     migrasyonDene($pdo, "ALTER TABLE `$tablo` ADD CONSTRAINT `fk_{$tablo}_kategori` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE SET NULL");
                 }
             }
             require_once __DIR__ . '/uygulama/urun.php';
             kategorileriBagla($pdo);
             $pdo->exec("UPDATE app_meta SET deger = '5' WHERE anahtar = 'sema_surumu'");
+        }
+
+        if ($surum < 6) {
+            // Kalıcı barkod hafızası: ürün bitse veya silinse de barkod tanınır
+            $pdo->exec("CREATE TABLE IF NOT EXISTS `barcode_catalog` (
+                `barcode`         VARCHAR(50)   NOT NULL,
+                `name`            VARCHAR(200)  NOT NULL,
+                `brand`           VARCHAR(100)  NULL,
+                `category`        VARCHAR(100)  NOT NULL,
+                `sub_category`    VARCHAR(100)  NOT NULL DEFAULT '',
+                `product_type`    VARCHAR(100)  NULL,
+                `product_type_id` VARCHAR(30)   NULL,
+                `unit`            VARCHAR(50)   NOT NULL DEFAULT 'Adet',
+                `min_quantity`    DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+                `created_at`      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                `updated_at`      TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`barcode`),
+                KEY `idx_barcode_cat_name` (`name`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $pdo->exec("INSERT IGNORE INTO barcode_catalog (barcode, name, brand, category, sub_category, product_type, product_type_id, unit, min_quantity)
+                SELECT barcode, name, brand, category, sub_category, product_type, product_type_id, unit, min_quantity
+                FROM products WHERE barcode IS NOT NULL AND barcode != '' ORDER BY created_at DESC");
+            $pdo->exec("UPDATE app_meta SET deger = '6' WHERE anahtar = 'sema_surumu'");
         }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();

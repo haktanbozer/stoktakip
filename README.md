@@ -295,6 +295,9 @@ stok-takip/
 ## 📱 Günlük Kullanım
 
 * **Hızlı ekleme:** Barkod en üsttedir. Son kullandığınız dolap o cihazda hatırlanır; **Kaydet ve Yeni Ekle** ile art arda ürün girebilirsiniz.
+* **Aynı ürün:** Aynı dolapta aynı ürün, aynı SKT ve birimle zaten varsa yeni satır açılmaz, miktarı artar. Açık paketler ayrı izlenir.
+* **Barkod hafızası:** Ürün bitse veya silinse de barkodu tanınır.
+* **Biten ürünler:** Listelerden kalkar ama "tükendi" uyarısı ve geçmişi korunur. Artık almayacaklarınızı Envanter > **Tükenenler** görünümünden silebilirsiniz.
 * **Geri al:** Tüketimden sonra çıkan bildirimdeki **Geri al** düğmesi işlemi iptal eder (yalnızca işlemi yapan kişi, en geç 10 dakika içinde).
 * **Ad düzenleme:** Şehir, mekan, oda ve dolap adları **Yönetim > Mekan & Dolaplar** sayfasındaki ✏️ düğmesiyle değiştirilir.
 * **Şifremi unuttum:** Giriş ekranındaki bağlantı, 30 dakika geçerli ve tek kullanımlık bir e-posta gönderir. Çalışması için `.env` içinde SMTP ayarları ve doğru bir `APP_URL` gerekir.

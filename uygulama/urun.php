@@ -1,5 +1,7 @@
 <?php
 // uygulama/urun.php - Ürün, ürün tipi (cins) ve kategori kayıtları.
+require_once __DIR__ . '/barkod.php';
+
 // Kategori bağı category_id ile kurulur; category sütunu adın kopyasıdır ve ad değişince güncellenir.
 
 // Tanımlı kategorinin id'si; tanımlı değilse null
@@ -24,6 +26,14 @@ function kategorileriBagla($pdo) {
         // IGNORE: aynı ad + kategori + alt kategoride ikinci bir tip varsa adı olduğu gibi kalır
         $pdo->exec("UPDATE IGNORE $tablo t JOIN categories c ON t.category_id = c.id SET t.category = c.name WHERE t.category != c.name");
     }
+}
+
+// Kategori adı değişince adın kopyalarını günceller
+function kategoriAdiniYay($pdo, $id, $eskiAd, $yeniAd) {
+    foreach (['products', 'product_types'] as $tablo) {
+        $pdo->prepare("UPDATE $tablo SET category = ? WHERE category_id = ?")->execute([$yeniAd, $id]);
+    }
+    $pdo->prepare("UPDATE barcode_catalog SET category = ? WHERE category = ?")->execute([$yeniAd, $eskiAd]);
 }
 
 function birimTahmini($altKategori) {
@@ -117,10 +127,59 @@ function urunOlustur($pdo, array $alanlar) {
         $sorgular[$sutunlar] = $pdo->prepare("INSERT INTO products ($sutunlar) VALUES (" . implode(', ', array_fill(0, count($alanlar), '?')) . ")");
     }
     $sorgular[$sutunlar]->execute(array_values($alanlar));
+    barkodKaydet($pdo, $alanlar);
     return $alanlar['id'];
 }
 
 function urunGuncelle($pdo, $id, array $alanlar) {
     $pdo->prepare("UPDATE products SET " . implode(', ', array_map(function($s) { return "$s = ?"; }, array_keys($alanlar))) . " WHERE id = ?")
         ->execute(array_merge(array_values($alanlar), [$id]));
+    barkodKaydet($pdo, $alanlar);
+}
+
+// Aynı ürün mü? Barkod eşleşmesi yeterlidir; barkodlardan biri yoksa ad + marka + kategori aynı olmalıdır.
+function ayniUrunKosulu(array $u) {
+    $barkod = $u['barcode'] ?? null;
+    $sql    = "(p.name = ? AND COALESCE(p.brand, '') = ? AND p.category = ?";
+    $params = [$u['name'], (string)($u['brand'] ?? ''), $u['category']];
+    if ($barkod === null) return ["$sql)", $params];
+    return ["(p.barcode = ? OR ($sql AND p.barcode IS NULL)))", array_merge([$barkod], $params)];
+}
+
+// Ürün ekler. Aynı dolapta aynı ürün, aynı SKT ve birimle kapalı olarak varsa yeni satır açmaz, miktarı artırır.
+// Aynı şehirde bitmiş (miktarı 0) kaydı varsa o kayıt yeniden kullanılır; "tükendi" uyarısı da böylece kapanır.
+// Dönüş: ['id' => ..., 'birlesti' => bool, 'toplam' => son miktar]
+function urunEkle($pdo, array $u) {
+    list($ayni, $params) = ayniUrunKosulu($u);
+    $raf = (string)($u['shelf_location'] ?? '');
+
+    if (empty($u['is_opened'])) { // Açık paketler ayrı izlenir
+        $stmt = $pdo->prepare("SELECT p.id, p.quantity FROM products p
+            WHERE $ayni AND p.cabinet_id = ? AND p.unit = ? AND p.is_opened = 0 AND p.quantity > 0 AND p.expiry_date <=> ?
+              AND (? = '' OR COALESCE(p.shelf_location, '') IN ('', ?))
+            ORDER BY p.created_at LIMIT 1");
+        $stmt->execute(array_merge($params, [$u['cabinet_id'], $u['unit'], $u['expiry_date'], $raf, $raf]));
+        $mevcut = $stmt->fetch();
+        if ($mevcut) {
+            $pdo->prepare("UPDATE products SET quantity = quantity + ?, purchase_date = GREATEST(purchase_date, ?),
+                    shelf_location = COALESCE(NULLIF(shelf_location, ''), ?), barcode = COALESCE(barcode, ?) WHERE id = ?")
+                ->execute([$u['quantity'], $u['purchase_date'], $raf ?: null, $u['barcode'] ?? null, $mevcut['id']]);
+            barkodKaydet($pdo, $u);
+            return ['id' => $mevcut['id'], 'birlesti' => true, 'toplam' => (float)$mevcut['quantity'] + $u['quantity']];
+        }
+    }
+
+    $stmt = $pdo->prepare("SELECT p.id FROM products p
+        JOIN cabinets c ON p.cabinet_id = c.id JOIN rooms r ON c.room_id = r.id JOIN locations l ON r.location_id = l.id
+        WHERE $ayni AND p.quantity <= 0 AND l.city_id = (SELECT l2.city_id FROM cabinets c2
+            JOIN rooms r2 ON c2.room_id = r2.id JOIN locations l2 ON r2.location_id = l2.id WHERE c2.id = ?)
+        ORDER BY (p.cabinet_id = ?) DESC, p.created_at LIMIT 1");
+    $stmt->execute(array_merge($params, [$u['cabinet_id'], $u['cabinet_id']]));
+    $id = $stmt->fetchColumn();
+    if ($id) {
+        urunGuncelle($pdo, $id, $u + ['category_id' => kategoriId($pdo, $u['category']), 'shelf_location' => null, 'is_opened' => 0, 'opened_at' => null]);
+    } else {
+        $id = urunOlustur($pdo, $u);
+    }
+    return ['id' => $id, 'birlesti' => false, 'toplam' => (float)$u['quantity']];
 }

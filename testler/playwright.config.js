@@ -13,6 +13,7 @@ module.exports = defineConfig({
         baseURL: ayar.URL,
         viewport: { width: 1280, height: 850 },
         locale: 'tr-TR',
+        serviceWorkers: 'block', // İstekler testlerde taklit edilebilsin; PWA testi kendisi açar
         screenshot: 'only-on-failure',
         launchOptions: { args: ['--no-proxy-server'] },
     },

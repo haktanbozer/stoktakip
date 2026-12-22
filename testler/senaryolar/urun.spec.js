@@ -113,3 +113,57 @@ test('envanter: arama, sıralama, silme onayı ve XSS kaçışı', async ({ admi
     await expect(p).toHaveURL(/silindi=1/);
     expect(await deger('SELECT COUNT(*) FROM products WHERE id = ?', [id])).toBe(0);
 });
+
+test('aynı ürün eklenince yeni satır açılmaz, miktar artar', async ({ ali: p }) => {
+    let ilk = true; // sonrakilerde dolap hatırlanır
+    const ekle = async (ad, miktar, ek = async () => {}) => {
+        await p.goto('urun-ekle.php');
+        if (ilk) await p.selectOption('#cabinet', 'cab_pantry'); else await expect(p.locator('#konumOzeti')).toBeVisible();
+        ilk = false;
+        await urunFormu(p, ad);
+        await p.fill('[name=quantity]', String(miktar));
+        await ek();
+        await p.click('[name=devam]');
+        await expect(p.locator('#sonEklenen')).toContainText(ad);
+    };
+    await ekle('Birleşen', 2);
+    await ekle('Birleşen', 3);
+    await expect(p.locator('#sonEklenen')).toContainText('mevcut stok 5 Adet oldu');
+    await ekle('Birleşen', 1, async () => { await p.uncheck('#no_skt'); await p.fill('#expiry_date', '2030-01-01'); }); // farklı SKT
+    await ekle('Birleşen', 1, () => p.check('#is_opened')); // açık paket
+    await ekle('Birleşen', 1, () => p.selectOption('#birimSelect', 'Kg')); // farklı birim
+    expect((await sorgu("SELECT quantity FROM products WHERE name = 'Birleşen' ORDER BY quantity DESC")).map(s => s.quantity)).toEqual([5, 1, 1, 1]);
+});
+
+test('barkod hafızası: ürün silinse de bilgileri gelir; toplu ve CSV barkodlu ürünü birleştirir', async ({ ali: p }) => {
+    const toplu = async () => {
+        await p.goto('toplu-ekle.php');
+        await expect(p.locator('#g_cab')).not.toHaveValue('');
+        await p.fill('#barkod_input_1', '555001');
+        await p.press('#barkod_input_1', 'Enter');
+        await p.fill('#urun_ad_1', 'Barkodlu Toplu');
+        await p.selectOption('#kat_1', 'İçecek');
+        await p.selectOption('#alt_kat_1', 'Kefir');
+        await p.click('#btnBoslariSil');
+        await p.click('#btnKaydet');
+        await expect(p.getByText('1 ürün başarıyla eklendi')).toBeVisible();
+    };
+    await p.route('https://world.openfoodfacts.org/**', r => r.fulfill({ json: { status: 0 } }));
+    await toplu();
+    await toplu();
+    const [u] = await sorgu("SELECT id, quantity, cabinet_id FROM products WHERE barcode = '555001'");
+    expect(u.quantity).toBe(2);
+
+    await p.goto('excel-import.php');
+    await p.selectOption('#g_loc', 'loc_default');
+    await p.selectOption('#g_room', 'room_kitchen');
+    await p.selectOption('#g_cab', u.cabinet_id);
+    await p.setInputFiles('[name=csv_file]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from('Barkod;Tip;Ad;Marka;Kategori;Alt;Miktar;Birim;Min;SKT\n555001;Kefir;Barkodlu Toplu;;İçecek;Kefir;4;Adet;1;\n') });
+    await p.getByRole('button', { name: /Yükle ve Kaydet/ }).click();
+    await expect(p.getByText('1 ürün başarıyla aktarıldı')).toBeVisible();
+    expect(await deger("SELECT quantity FROM products WHERE barcode = '555001'")).toBe(6);
+
+    await sorgu("DELETE FROM products WHERE barcode = '555001'");
+    const bilgi = await p.evaluate(() => fetch('ajax.php?islem=barkod_getir&barkod=555001').then(r => r.json()));
+    expect(bilgi).toMatchObject({ name: 'Barkodlu Toplu', category: 'İçecek', sub_category: 'Kefir' });
+});

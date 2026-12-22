@@ -154,28 +154,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // Kademeli Ürün Kontrolü (Silme işlemlerinde ürün kaybını önle)
                 if ($tablo === 'cabinets') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products WHERE cabinet_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products WHERE quantity > 0 AND cabinet_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu dolap silinemez! İçinde kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir dolaba taşıyın.");
                     }
                 } elseif ($tablo === 'rooms') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id WHERE cab.room_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id WHERE p.quantity > 0 AND cab.room_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu oda silinemez! Odadaki dolaplarda kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir odaya taşıyın.");
                     }
                 } elseif ($tablo === 'locations') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id WHERE r.location_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id WHERE p.quantity > 0 AND r.location_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu mekan silinemez! Mekandaki dolaplarda kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir mekana taşıyın.");
                     }
                 } elseif ($tablo === 'cities') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id JOIN locations l ON r.location_id = l.id WHERE l.city_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id JOIN locations l ON r.location_id = l.id WHERE p.quantity > 0 AND l.city_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
@@ -211,7 +211,7 @@ $mekanlar = $pdo->query("SELECT l.*, c.name as city_name FROM locations l JOIN c
 $odalar   = $pdo->query("SELECT r.*, l.name as loc_name, c.name as city_name FROM rooms r JOIN locations l ON r.location_id = l.id JOIN cities c ON l.city_id = c.id ORDER BY r.name ASC")->fetchAll(PDO::FETCH_ASSOC);
 
 $dolaplar = $pdo->query("SELECT cab.*, r.name as room_name, l.name as loc_name, c.name as city_name,
-                         (SELECT COUNT(*) FROM products WHERE cabinet_id = cab.id) as urun_sayisi
+                         (SELECT COUNT(*) FROM products WHERE quantity > 0 AND cabinet_id = cab.id) as urun_sayisi
                          FROM cabinets cab 
                          JOIN rooms r ON cab.room_id = r.id 
                          JOIN locations l ON r.location_id = l.id 

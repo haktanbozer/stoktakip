@@ -2,7 +2,7 @@
 // db.php - Veritabanı bağlantısı, kimlik doğrulama ve bildirimler
 require_once __DIR__ . '/cekirdek.php';
 
-const SEMA_SURUMU           = 5;    // migrations.php ile birlikte artırılır
+const SEMA_SURUMU           = 6;    // migrations.php ile birlikte artırılır
 const BILDIRIM_YENILEME_SN  = 600;  // Stok değişmese de bildirimler en geç bu aralıkta tazelenir
 
 // 1. KURULUM KONTROLÜ
@@ -29,7 +29,7 @@ try {
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
             // PHP ile aynı saat dilimi: kilit süreleri ve "bugün" hesapları tutarlı olur
-            PDO::MYSQL_ATTR_INIT_COMMAND => "SET time_zone = '" . date('P') . "'",
+            PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, time_zone = '" . date('P') . "'",
         ]
     );
 

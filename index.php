@@ -30,7 +30,7 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
 // 1. TÜM ÜRÜNLERİ ÇEK
 $sql = "SELECT p.id, p.name, p.brand, p.category, p.quantity, p.unit,
                p.purchase_date, p.expiry_date, l.name as loc_name, r.name as room_name, c.name as cab_name 
-        FROM products p $joinSQL $whereSQL 
+        FROM products p $joinSQL $whereSQL AND p.quantity > 0
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 
 $stmt = $pdo->prepare($sql);
@@ -116,7 +116,7 @@ $dolapSQL = "SELECT c.name as dolap_adi, COUNT(p.id) as urun_sayisi
              FROM cabinets c
              JOIN rooms r ON c.room_id = r.id
              JOIN locations l ON r.location_id = l.id
-             LEFT JOIN products p ON p.cabinet_id = c.id
+             LEFT JOIN products p ON p.cabinet_id = c.id AND p.quantity > 0
              WHERE 1=1 $filterPart
              GROUP BY c.id 
              ORDER BY urun_sayisi DESC 

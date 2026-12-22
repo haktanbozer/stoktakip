@@ -106,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
 
         try {
             $tip = urunTipiGetir($pdo, $kat, $altKat, $birim); // Cins = Alt Kategori
-            urunOlustur($pdo, [
+            $kayit = urunEkle($pdo, [
                 'name' => $ad, 'barcode' => $barkod ?: null, 'brand' => $marka ?: null,
                 'product_type' => $altKat ?: null, 'product_type_id' => $tip['id'] ?? null,
                 'category' => $kat, 'sub_category' => $altKat,
@@ -114,7 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toplu_kaydet'])) {
                 'cabinet_id' => $cabId, 'purchase_date' => $genel_alim, 'expiry_date' => $skt,
             ]);
 
-            auditLog('EKLEME', "$ad ($miktar $birim) toplu ekleme ile sisteme eklendi.");
+            auditLog($kayit['birlesti'] ? 'GÜNCELLEME' : 'EKLEME', "$ad ($miktar $birim) toplu ekleme ile " . ($kayit['birlesti'] ? "mevcut stoğa eklendi. Toplam: {$kayit['toplam']} $birim." : "sisteme eklendi."));
             $sonuc['basarili']++;
         } catch (PDOException $e) {
             $sonuc['hatali']++;

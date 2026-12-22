@@ -130,6 +130,7 @@ if (PHP_SAPI === 'cli') {
     ini_set('session.gc_maxlifetime', '86400');
     ini_set('session.gc_probability', '1');
     ini_set('session.gc_divisor', '100');
+    session_name('STOK_SESSID'); // Aynı alan adındaki diğer PHP uygulamalarıyla karışmasın
     session_start();
 }
 
@@ -178,6 +179,11 @@ function istemciAnahtari() {
         return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8));
     }
     return $ip;
+}
+
+// LIKE aramasında kullanıcı metnindeki % ve _ işaretlerini etkisizleştirir
+function likeKacir($metin) {
+    return '%' . addcslashes($metin, '%_\\') . '%';
 }
 
 // Statik dosya adresi: dosya değişince ?v= değişir, tarayıcı önbelleği eskimez

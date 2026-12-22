@@ -50,7 +50,7 @@ $sql = "SELECT
         JOIN locations l ON r.location_id = l.id 
         JOIN cities c ON l.city_id = c.id 
         LEFT JOIN cabinets cab ON cab.room_id = r.id
-        LEFT JOIN products p ON p.cabinet_id = cab.id
+        LEFT JOIN products p ON p.cabinet_id = cab.id AND p.quantity > 0
         $where
         ORDER BY l.name ASC, r.name ASC, cab.name ASC, p.name ASC";
 

@@ -128,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                                         ?? urunTipiAdlaBul($pdo, $pType)
                                         ?? urunTipiOlustur($pdo, $pType, $kategori, $altKat, $birim, $minQty);
                                 }
-                                urunOlustur($pdo, [
+                                urunEkle($pdo, [
                                     'name' => $ad, 'barcode' => $barkod ?: null, 'brand' => $marka ?: null,
                                     'product_type' => $pType ?: ($altKat ?: null), 'product_type_id' => $tip['id'] ?? null,
                                     'category' => $kategori, 'sub_category' => $altKat,

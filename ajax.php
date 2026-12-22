@@ -118,42 +118,41 @@ try {
     // 0. BARKOD SORGUSU (Lokal Veritabanı Öğrenme İçin)
     if ($islem === 'barkod_getir') {
         $barkod = trim($_GET['barkod'] ?? '');
-        $stmt = $pdo->prepare("SELECT name, brand, category, sub_category, product_type, product_type_id, unit, min_quantity FROM products WHERE barcode = ? ORDER BY id DESC LIMIT 1");
-        $stmt->execute([$barkod]);
-        $data = $stmt->fetch(PDO::FETCH_ASSOC);
-        echo json_encode($data ?: ['bulunamadi' => true]);
+        echo json_encode(barkodBilgisi($pdo, $barkod) ?? ['bulunamadi' => true]);
         exit;
     }
 
-    // 0.1 BARKOD İLE STOKTA ARAMA (Hızlı Tüketim İçin)
+    // 0.1 BARKOD VEYA İSİMLE STOKTA ARAMA (Hızlı Tüketim İçin)
     elseif ($islem === 'barkodla_stok_bul') {
-        $barkod = $_GET['barkod'] ?? '';
-        $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
-        $params = [$barkod];
-        
-        $sql = "SELECT p.*, 
-                c.name as city_name, l.name as loc_name, 
-                r.name as room_name, cab.name as cab_name
-                FROM products p
-                LEFT JOIN cabinets cab ON p.cabinet_id = cab.id
-                LEFT JOIN rooms r ON cab.room_id = r.id
-                LEFT JOIN locations l ON r.location_id = l.id
-                LEFT JOIN cities c ON l.city_id = c.id
-                WHERE p.barcode = ? AND p.quantity > 0";
+        $barkod = is_string($_GET['barkod'] ?? null) ? trim($_GET['barkod']) : '';
+        $q      = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
+        if ($barkod === '' && $q === '') { echo json_encode([]); exit; }
 
-        if (!$isAdmin) {
+        $sql = "SELECT p.id, p.name, p.brand, p.product_type, p.quantity, p.unit, p.expiry_date, p.is_opened,
+                c.name as city_name, l.name as loc_name, r.name as room_name, cab.name as cab_name
+                FROM products p
+                JOIN cabinets cab ON p.cabinet_id = cab.id
+                JOIN rooms r ON cab.room_id = r.id
+                JOIN locations l ON r.location_id = l.id
+                JOIN cities c ON l.city_id = c.id
+                WHERE p.quantity > 0";
+        if ($barkod !== '') {
+            $sql .= " AND p.barcode = ?";
+            $params = [$barkod];
+        } else {
+            $sql .= " AND (p.barcode = ? OR CONCAT_WS(' ', p.name, p.brand, p.sub_category, p.product_type) LIKE ?)";
+            $params = [$q, likeKacir($q)];
+        }
+        if (!yoneticiMi()) {
             $sql .= " AND l.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
             $params[] = $_SESSION['user_id'];
         }
 
-        // Akıllı Sıralama: Önce açık paketler (1), sonra en yakın SKT'ler, en son süresizler
-        $sql .= " ORDER BY p.is_opened DESC, CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
-                
+        // Önce açık paketler, sonra en yakın SKT'ler, en son süresizler
+        $sql .= " ORDER BY p.is_opened DESC, (p.expiry_date IS NULL) ASC, p.expiry_date ASC, p.name ASC LIMIT 50";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        $data = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
-        echo json_encode($data);
+        echo json_encode($stmt->fetchAll());
         exit;
     }
 
@@ -432,15 +431,12 @@ try {
 
             $new_source_qty = max(0, (float)$urun['quantity'] - $amount);
 
-            // Kaynak ürünün miktarını güncelle
-            $update_src = $pdo->prepare("UPDATE products SET quantity = ? WHERE id = ?");
-            $update_src->execute([$new_source_qty, $id]);
-
             $checkSql = "SELECT id FROM products 
                          WHERE cabinet_id = ? 
                            AND name = ? 
                            AND (brand = ? OR (brand IS NULL AND ? IS NULL))
-                           AND (expiry_date = ? OR (expiry_date IS NULL AND ? IS NULL))";
+                           AND (expiry_date = ? OR (expiry_date IS NULL AND ? IS NULL))
+                           AND unit = ? AND is_opened = ?";
             
             $checkStmt = $pdo->prepare($checkSql);
             $checkStmt->execute([
@@ -449,7 +445,9 @@ try {
                 $urun['brand'], 
                 $urun['brand'],
                 $urun['expiry_date'], 
-                $urun['expiry_date']
+                $urun['expiry_date'],
+                $urun['unit'],
+                $urun['is_opened']
             ]);
             $existingProduct = $checkStmt->fetch(PDO::FETCH_ASSOC);
 
@@ -457,15 +455,27 @@ try {
                 ? $shelf_param 
                 : ($urun['shelf_location'] ?? null);
 
-            if ($existingProduct) {
-                $update_dest = $pdo->prepare("UPDATE products SET quantity = quantity + ? WHERE id = ?");
-                $update_dest->execute([$amount, $existingProduct['id']]);
-            } else {
+            $hedefId   = $existingProduct['id'] ?? null;
+            $tamami    = $new_source_qty <= 0;
+            if ($hedefId) {
+                $pdo->prepare("UPDATE products SET quantity = quantity + ? WHERE id = ?")->execute([$amount, $hedefId]);
+            } elseif (!$tamami) {
                 // Aynı ürünün yeni dolaptaki kaydı
                 urunOlustur($pdo, array_merge(
                     array_diff_key($urun, ['id' => 1, 'created_at' => 1]),
                     ['cabinet_id' => $new_cab_id, 'shelf_location' => $target_shelf, 'quantity' => $amount]
                 ));
+            }
+
+            if (!$tamami) {
+                $pdo->prepare("UPDATE products SET quantity = ? WHERE id = ?")->execute([$new_source_qty, $id]);
+            } elseif ($hedefId) {
+                // Tamamı mevcut kayda eklendi: kaynak satır kalkar, tüketim geçmişi hedefe geçer
+                $pdo->prepare("UPDATE consumption_history SET product_id = ? WHERE product_id = ?")->execute([$hedefId, $id]);
+                $pdo->prepare("DELETE FROM products WHERE id = ?")->execute([$id]);
+            } else {
+                // Tamamı taşındı: aynı kayıt yeni dolaba geçer
+                $pdo->prepare("UPDATE products SET cabinet_id = ?, shelf_location = ? WHERE id = ?")->execute([$new_cab_id, $target_shelf, $id]);
             }
 
             if (function_exists('auditLog')) {
@@ -504,7 +514,7 @@ try {
                 LEFT JOIN cabinets c ON p.cabinet_id = c.id
                 LEFT JOIN rooms r ON c.room_id = r.id
                 LEFT JOIN locations l ON r.location_id = l.id
-                WHERE 1=1";
+                WHERE p.quantity > 0";
         $params = [];
         if (!empty($_SESSION['aktif_sehir_id'])) {
             $sql .= " AND l.city_id = ?";
@@ -521,8 +531,9 @@ try {
         exit;
     }
 
-} catch (PDOException $e) {
-    sistemLogla("Ajax PDO Hatası: " . $e->getMessage(), 'ERROR');
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    sistemLogla("Ajax Hatası: " . $e->getMessage(), 'ERROR');
     echo json_encode(['success' => false, 'error' => 'Bir hata oluştu. Lütfen tekrar deneyin.']);
 }
 ?>

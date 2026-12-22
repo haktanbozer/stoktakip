@@ -2,17 +2,13 @@
 // uygulama/envanter.php - Envanter listesinin sorguları ve satır görünümleri
 // (envanter.php bunları hem sayfada hem ?veri= isteklerinde kullanır)
 
-function likeKacir($metin) {
-    return '%' . addcslashes($metin, '%_\\') . '%';
-}
-
 // Konum yetkisi ve sayfa filtrelerine göre [FROM ... WHERE ... , parametreler]
 function envanterFiltresi($istek, $isAdmin, $userId, $cityParam) {
     $fromSQL = "FROM products p
             LEFT JOIN cabinets c ON p.cabinet_id = c.id
             LEFT JOIN rooms r ON c.room_id = r.id
             LEFT JOIN locations l ON r.location_id = l.id
-            WHERE 1=1";
+            WHERE p.quantity " . (empty($istek['tukenen']) ? '> 0' : '<= 0'); // Biten ürünler yalnızca "Tükenenler" görünümünde
     $params = [];
 
     if (!$isAdmin) {
@@ -92,10 +88,10 @@ function envanterVeriYaniti($pdo, $istek, $isAdmin, $userId, $cityParam) {
             $cinsParams[] = $cityParam;
         }
         $stmt = $pdo->prepare("SELECT pt.id, pt.name, pt.category, pt.sub_category, pt.default_unit, pt.min_threshold,
-                COALESCE(s.toplam_stok, 0) AS toplam_stok, COALESCE(s.paket_sayisi, 0) AS paket_sayisi
+                COALESCE(s.toplam_stok, 0) AS toplam_stok, COALESCE(s.paket_sayisi, 0) AS paket_sayisi, COALESCE(s.kayit_sayisi, 0) AS kayit_sayisi
             FROM product_types pt
             LEFT JOIN (
-                SELECT prod.product_type_id, SUM(prod.quantity) AS toplam_stok, COUNT(*) AS paket_sayisi
+                SELECT prod.product_type_id, SUM(prod.quantity) AS toplam_stok, COUNT(*) AS kayit_sayisi, COUNT(CASE WHEN prod.quantity > 0 THEN 1 END) AS paket_sayisi
                 FROM products prod
                 JOIN cabinets c ON prod.cabinet_id = c.id
                 JOIN rooms r ON c.room_id = r.id
@@ -152,6 +148,14 @@ function envanterVeriYaniti($pdo, $istek, $isAdmin, $userId, $cityParam) {
 }
 
 function hesaplaDurum($urun) {
+    if ((float)$urun['quantity'] <= 0) {
+        return [
+            'risk' => 'tukendi',
+            'badge' => '<span class="bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300 px-2 py-0.5 rounded text-[10px] font-bold uppercase">Tükendi</span>',
+            'tarih' => '<span class="text-slate-400 text-xs italic">Stokta yok</span>',
+            'tarih_kisa' => 'Stokta yok'
+        ];
+    }
     if (empty($urun['expiry_date'])) {
         return [
             'risk' => 'safe',
@@ -229,8 +233,9 @@ function mobilKart($urun) {
     $durumHtml    = hesaplaDurum($urun);
     $id           = htmlspecialchars($urun['id']);
     $transferVeri = transferVerisi($urun);
-    $cardBorder   = $durumHtml['risk'] == 'expired' ? 'border-l-4 border-l-red-500' :
-                   ($durumHtml['risk'] == 'critical' ? 'border-l-4 border-l-orange-500' : 'border-l-4 border-l-green-500');
+    $cardBorder   = 'border-l-4 ' . ([
+        'expired' => 'border-l-red-500', 'critical' => 'border-l-orange-500', 'warning' => 'border-l-yellow-500', 'tukendi' => 'border-l-slate-400',
+    ][$durumHtml['risk']] ?? 'border-l-green-500');
     ob_start(); ?>
         <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 p-4 relative <?= $cardBorder ?>">
             
@@ -323,7 +328,7 @@ function cinsOzetiHtml($cinsOzetleri, $azalanlar) {
                                 <?php foreach($cinsOzetleri as $co): 
                                     $toplam = (float)$co['toplam_stok'];
                                     $esik   = (float)$co['min_threshold'];
-                                    $durum = !$co['paket_sayisi']
+                                    $durum = !$co['kayit_sayisi']
                                         ? '<span class="text-[10px] text-slate-400">Kayıt yok</span>'
                                         : (($toplam <= 0) 
                                         ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">TÜKENDİ</span>' 

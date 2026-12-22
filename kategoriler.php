@@ -130,9 +130,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Kayıtlar kimlikle bağlıdır; burada yalnızca adın kopyası güncellenir
             if ($eskiIsim && $eskiIsim !== $yeniIsim) {
-                foreach (['products', 'product_types'] as $tablo) {
-                    $pdo->prepare("UPDATE $tablo SET category = ? WHERE category_id = ?")->execute([$yeniIsim, $id]);
-                }
+                kategoriAdiniYay($pdo, $id, $eskiIsim, $yeniIsim);
             }
 
             $pdo->commit();
@@ -158,7 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $katAdi =$stmtKat->fetchColumn();
 
         if ($katAdi) {
-            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category_id = ?");
+            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category_id = ? AND quantity > 0");
             $stmtSay->execute([$silId]);
             $urunSayisi =$stmtSay->fetchColumn();
 
@@ -276,13 +274,13 @@ if (isset($_GET['basarili'])) {$mesaj = "İşlem başarıyla kaydedildi.";
 
 $sql = "SELECT c.*, COUNT(p.id) as urun_sayisi 
         FROM categories c 
-        LEFT JOIN products p ON p.category_id = c.id 
+        LEFT JOIN products p ON p.category_id = c.id AND p.quantity > 0 
         GROUP BY c.id 
         ORDER BY c.name ASC";
 $kategoriler = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 
 // Tüm ürün tiplerini (cinsleri) ve stok özetlerini çek
-$tiplerSQL = "SELECT pt.*, COUNT(p.id) as urun_sayisi, COALESCE(SUM(p.quantity), 0) as toplam_stok
+$tiplerSQL = "SELECT pt.*, COUNT(p.id) as kayit_sayisi, COUNT(CASE WHEN p.quantity > 0 THEN 1 END) as urun_sayisi, COALESCE(SUM(p.quantity), 0) as toplam_stok
               FROM product_types pt
               LEFT JOIN products p ON p.product_type_id = pt.id
               GROUP BY pt.id
@@ -535,7 +533,7 @@ require 'header.php';
                             <?php foreach($tumTipler as $t): 
                                 $toplamStok = (float)$t['toplam_stok'];
                                 $esikMiktar = (float)$t['min_threshold'];
-                                $stokRozet = !$t['urun_sayisi']
+                                $stokRozet = !$t['kayit_sayisi']
                                     ? '<span class="text-slate-400">Kayıt yok</span>'
                                     : (($toplamStok <= 0) 
                                     ? '<span class="text-red-600 font-bold">0 ' . htmlspecialchars($t['default_unit']) . ' (Tükendi)</span>' 

@@ -10,17 +10,17 @@ $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
 
 if ($isAdmin) {
     if (isset($_SESSION['aktif_sehir_id'])) {
-        $cityCond = " WHERE loc.city_id = ?";
+        $cityCond = " AND loc.city_id = ?";
         $cityParam[] = $_SESSION['aktif_sehir_id'];
     }
 } else {
     // Normal kullanıcı: Yalnızca yetkili olduğu şehirleri indirebilir
     if (isset($_SESSION['aktif_sehir_id'])) {
-        $cityCond = " WHERE loc.city_id = ? AND loc.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
+        $cityCond = " AND loc.city_id = ? AND loc.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
         $cityParam[] = $_SESSION['aktif_sehir_id'];
         $cityParam[] = $_SESSION['user_id'];
     } else {
-        $cityCond = " WHERE loc.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
+        $cityCond = " AND loc.city_id IN (SELECT city_id FROM user_city_assignments WHERE user_id = ?)";
         $cityParam[] = $_SESSION['user_id'];
     }
 }
@@ -44,7 +44,7 @@ $sql = "SELECT
         LEFT JOIN cabinets c ON p.cabinet_id = c.id
         LEFT JOIN rooms r ON c.room_id = r.id
         LEFT JOIN locations loc ON r.location_id = loc.id
-        $cityCond
+        WHERE p.quantity > 0 $cityCond
         ORDER BY loc.name, r.name, c.name, p.name";
 
 $stmt = $pdo->prepare($sql);

@@ -22,7 +22,7 @@ function generatePDF(urunler) {
     doc.setTextColor(100);
     doc.text(tr("Tarih: ") + today, 14, 27);
     doc.text(tr("Lokasyon: ") + tr(locationName), 14, 32);
-    doc.text(tr("Toplam Urun: ") + stats.total, 14, 37);
+    doc.text(`Toplam Urun: ${SAYFA.toplamCesit} cesit (${stats.total} kayit)`, 14, 37);
 
     let yPos = 46;
 
@@ -57,16 +57,20 @@ function generatePDF(urunler) {
     yPos += 10;
     doc.setFontSize(12); 
     doc.setTextColor(0);
-    doc.text(tr("2. Kategori Ozeti"), 14, yPos);
+    doc.text("2. Kategori ve Cins Ozeti", 14, yPos);
 
-    const catRows = Object.entries(stats.cats).map(([name, count]) => {
-        let percent = stats.total > 0 ? ((count / stats.total) * 100).toFixed(1) : 0;
-        return [tr(name), count, `%${percent}`];
+    const catRows = [];
+    Object.entries(stats.cats).forEach(([ad, k]) => {
+        catRows.push([tr(ad), k.cesit + ' cesit', `%${(k.cesit / SAYFA.toplamCesit * 100).toFixed(1)}`]);
+        Object.entries(k.subs).forEach(([cins, c]) => {
+            const kayit = c.kayit > c.cesit ? ` [${c.kayit} kayit]` : '';
+            catRows.push(['    - ' + tr(cins), tr(`${c.cesit} cesit${kayit} (${c.miktar})`), '']);
+        });
     });
 
     doc.autoTable({
         startY: yPos + 4,
-        head: [[tr('Kategori'), tr('Urun Adedi'), tr('Oran')]],
+        head: [['Kategori / Cins', 'Cesit / Miktar', 'Oran']],
         body: catRows,
         theme: 'striped',
         headStyles: { fillColor: [44, 62, 80], font: 'helvetica' },
@@ -128,3 +132,10 @@ function generatePDF(urunler) {
 }
 
 document.getElementById('btnPdf').addEventListener('click', () => pdfRaporu(generatePDF));
+
+document.getElementById('btnTumunuAc').addEventListener('click', function () {
+    const satirlar = [...document.querySelectorAll('#kategoriListesi details')];
+    const ac = satirlar.some(d => !d.open);
+    satirlar.forEach(d => { d.open = ac; });
+    this.textContent = ac ? 'Tümünü Kapat' : 'Tümünü Aç';
+});
