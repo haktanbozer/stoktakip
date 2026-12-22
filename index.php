@@ -28,8 +28,9 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
 }
 
 // 1. TÜM ÜRÜNLERİ ÇEK
-$sql = "SELECT p.*, l.name as loc_name, r.name as room_name, c.name as cab_name 
-        FROM products p $joinSQL $whereSQL 
+$sql = "SELECT p.id, p.name, p.brand, p.category, p.quantity, p.unit,
+               p.purchase_date, p.expiry_date, l.name as loc_name, r.name as room_name, c.name as cab_name 
+        FROM products p $joinSQL $whereSQL AND p.quantity > 0
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 
 $stmt = $pdo->prepare($sql);
@@ -43,41 +44,8 @@ $riskStats        = ['expired' => 0, 'critical' => 0, 'warning' => 0, 'safe' => 
 $catStats         = [];
 $yasGruplari      = ['0-30 Gün' => 0, '1-3 Ay' => 0, '3-6 Ay' => 0, '> 6 Ay' => 0];
 $kritikSktSayisi  = 0;
-$azalanStokSayisi = 0;
+$azalanStokSayisi = count(azalanStoklar($pdo));
 $yaklasanlar      = [];
-
-// Cins bazlı akıllı stok toplama
-$tipBilgileri = $pdo->query("SELECT id, name, default_unit, min_threshold FROM product_types")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
-$cinsGruplari = [];
-
-foreach ($tumUrunler as $urun) {
-    $miktar  = (float)$urun['quantity'];
-    $tipId   = !empty($urun['product_type_id']) ? $urun['product_type_id'] : null;
-
-    if ($tipId) {
-        if (!isset($cinsGruplari[$tipId])) {
-            $esik = isset($tipBilgileri[$tipId]['min_threshold']) ? (float)$tipBilgileri[$tipId]['min_threshold'] : (float)$urun['min_quantity'];
-            $cinsGruplari[$tipId] = [
-                'esik'   => $esik,
-                'toplam' => 0.0
-            ];
-        }
-        $cinsGruplari[$tipId]['toplam'] += $miktar;
-    } else {
-        // Cinsi olmayan tekil ürünler
-        $minStok = isset($urun['min_quantity']) ? (float)$urun['min_quantity'] : 1.0;
-        if ($miktar <= $minStok) {
-            $azalanStokSayisi++;
-        }
-    }
-}
-
-// Cins toplamları eşiğin altında olanları azalan sayısına ekle
-foreach ($cinsGruplari as $cg) {
-    if ($cg['toplam'] <= $cg['esik']) {
-        $azalanStokSayisi++;
-    }
-}
 
 foreach ($tumUrunler as $urun) {
     $miktar  = (float)$urun['quantity'];
@@ -148,7 +116,7 @@ $dolapSQL = "SELECT c.name as dolap_adi, COUNT(p.id) as urun_sayisi
              FROM cabinets c
              JOIN rooms r ON c.room_id = r.id
              JOIN locations l ON r.location_id = l.id
-             LEFT JOIN products p ON p.cabinet_id = c.id
+             LEFT JOIN products p ON p.cabinet_id = c.id AND p.quantity > 0
              WHERE 1=1 $filterPart
              GROUP BY c.id 
              ORDER BY urun_sayisi DESC 
@@ -320,200 +288,19 @@ require 'header.php';
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+<script src="<?= varlik('assets/vendor/chart.umd.min.js') ?>"></script>
 
 <script nonce="<?= $cspNonce ?>">
-const catData   = <?= json_encode($catStats) ?>;
-const ageData   = <?= json_encode($yasGruplari) ?>;
-const odaData   = <?= json_encode($odaVerileri) ?>;
-const dolapData = <?= json_encode($dolapVerileri) ?>;
-const pdfData   = <?= json_encode($tumUrunler) ?>;
-const stats     = { total: <?= (int)$toplamUrun ?>, risk: <?= json_encode($riskStats) ?> };
-
-const isDark = document.documentElement.classList.contains('dark');
-Chart.defaults.color       = isDark ? '#cbd5f5' : '#64748b';
-Chart.defaults.borderColor = isDark ? 'rgba(148,163,184,0.35)' : 'rgba(148,163,184,0.4)';
-
-const tooltipBg   = isDark ? '#020617' : '#f9fafb';
-const tooltipText = isDark ? '#e5e7eb' : '#0f172a';
-const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#6366f1', '#14b8a6'];
-
-// 1. Kategori Grafiği (Doughnut)
-new Chart(document.getElementById('catChart').getContext('2d'), {
-    type: 'doughnut',
-    data: {
-        labels: Object.keys(catData),
-        datasets: [{ data: Object.values(catData), backgroundColor: colors, borderWidth: 0 }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 10, color: Chart.defaults.color } },
-            tooltip: { backgroundColor: tooltipBg, titleColor: tooltipText, bodyColor: tooltipText }
-        }
-    }
-});
-
-// 2. Yaş Grafiği (Bar)
-new Chart(document.getElementById('ageChart').getContext('2d'), {
-    type: 'bar',
-    data: {
-        labels: Object.keys(ageData),
-        datasets: [{
-            label: 'Ürün',
-            data: Object.values(ageData),
-            backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'],
-            borderRadius: 4
-        }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-            x: { ticks: { color: Chart.defaults.color } },
-            y: { ticks: { color: Chart.defaults.color } }
-        }
-    }
-});
-
-// 3. Oda Grafiği (Yatay Bar)
-new Chart(document.getElementById('odaChart').getContext('2d'), {
-    type: 'bar',
-    data: {
-        labels: Object.keys(odaData),
-        datasets: [{ label: 'Dolap Sayısı', data: Object.values(odaData), backgroundColor: '#8b5cf6', borderRadius: 4 }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        indexAxis: 'y',
-        plugins: { legend: { display: false } },
-        scales: {
-            x: { ticks: { color: Chart.defaults.color } },
-            y: { ticks: { color: Chart.defaults.color } }
-        }
-    }
-});
-
-// 4. Dolap Grafiği (Bar)
-new Chart(document.getElementById('dolapChart').getContext('2d'), {
-    type: 'bar',
-    data: {
-        labels: Object.keys(dolapData),
-        datasets: [{ label: 'Ürün Sayısı', data: Object.values(dolapData), backgroundColor: '#f59e0b', borderRadius: 4 }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-            x: { ticks: { color: Chart.defaults.color, maxRotation: 40, minRotation: 0 } },
-            y: { ticks: { color: Chart.defaults.color } }
-        }
-    }
-});
-
-function tr(str) {
-    if (!str) return "";
-    str = String(str);
-    str = str.replace(/ç/g,"c").replace(/ğ/g,"g").replace(/ı/g,"i").replace(/ö/g,"o").replace(/ş/g,"s").replace(/ü/g,"u");
-    str = str.replace(/Ç/g,"C").replace(/Ğ/g,"G").replace(/İ/g,"I").replace(/Ö/g,"O").replace(/Ş/g,"S").replace(/Ü/g,"U");
-    return str.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
-}
-
-function generatePDF() {
-    const { jsPDF } = window.jspdf;
-    const doc          = new jsPDF();
-    const today        = new Date().toLocaleDateString('tr-TR');
-    const locationName = "<?= addslashes($_SESSION['aktif_sehir_ad'] ?? 'Tüm Lokasyonlar') ?>";
-
-    doc.setFontSize(20);
-    doc.setTextColor(41,128,185);
-    doc.text(tr("StokTakip - Genel Rapor"), 14, 20);
-    
-    doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text(tr("Tarih: ") + today, 14, 28);
-    doc.text(tr("Lokasyon: ") + tr(locationName), 14, 33);
-    doc.text(tr("Toplam Ürün: ") + stats.total, 14, 38);
-
-    let yPos = 50;
-    doc.setFontSize(14);
-    doc.setTextColor(0);
-    doc.text(tr("1. Risk Analizi"), 14, yPos);
-    yPos += 8;
-
-    if (stats.total > 0) {
-        const barW      = 180;
-        const expiredW  = (stats.risk.expired  / stats.total) * barW;
-        const criticalW = (stats.risk.critical / stats.total) * barW;
-        const warningW  = (stats.risk.warning  / stats.total) * barW;
-        const safeW     = (stats.risk.safe     / stats.total) * barW;
-
-        let currentX = 14;
-        const barH   = 5;
-
-        if (expiredW  > 0) { doc.setFillColor(239,68,68);  doc.rect(currentX, yPos, expiredW,  barH, 'F'); currentX += expiredW; }
-        if (criticalW > 0) { doc.setFillColor(249,115,22); doc.rect(currentX, yPos, criticalW, barH, 'F'); currentX += criticalW; }
-        if (warningW  > 0) { doc.setFillColor(250,204,21); doc.rect(currentX, yPos, warningW,  barH, 'F'); currentX += warningW; }
-        if (safeW     > 0) { doc.setFillColor(34,197,94);  doc.rect(currentX, yPos, safeW,     barH, 'F'); }
-    }
-
-    yPos += 10;
-    doc.setFontSize(9);
-    doc.setTextColor(80);
-    doc.text(tr(`Geçmiş: ${stats.risk.expired} | Kritik: ${stats.risk.critical} | Yaklaşan: ${stats.risk.warning} | Güvenli: ${stats.risk.safe}`), 14, yPos);
-
-    let finalY = yPos + 15;
-    doc.setFontSize(14);
-    doc.setTextColor(0);
-    doc.text(tr("2. Ürün Listesi"), 14, finalY);
-
-    const productRows = pdfData.map(p => {
-        let sktStr   = "-";
-        let kalanStr = tr("Süresiz");
-
-        if (p.expiry_date) {
-            const skt   = new Date(p.expiry_date);
-            const bugun = new Date();
-            const fark  = Math.ceil((skt - bugun) / 86400000);
-
-            const gun = String(skt.getDate()).padStart(2,'0');
-            const ay  = String(skt.getMonth()+1).padStart(2,'0');
-            const yil = skt.getFullYear();
-            sktStr    = `${gun}.${ay}.${yil}`;
-
-            kalanStr = fark + tr(" Gün");
-            if (fark < 0) kalanStr = tr("GEÇMİŞ");
-        }
-
-        return [
-            tr(p.name),
-            tr(p.brand || ''),
-            tr(p.category),
-            (p.quantity ?? 0) + ' ' + tr(p.unit),
-            sktStr,
-            kalanStr
-        ];
-    });
-
-    doc.autoTable({
-        startY: finalY + 5,
-        head: [[tr('Ürün'), tr('Marka'), tr('Kategori'), tr('Miktar'), tr('SKT'), tr('Durum')]],
-        body: productRows,
-        headStyles: { fillColor: [41,128,185], font: 'helvetica' },
-        alternateRowStyles: { fillColor: [245,245,245] },
-        styles: { fontSize: 8, font: 'helvetica' }
-    });
-
-    doc.save(`StokTakip_Rapor_${new Date().toISOString().slice(0,10)}.pdf`);
-}
-
-document.getElementById('pdfCard')?.addEventListener('click', generatePDF);
+const SAYFA = <?= jsVeri([
+    'kategoriler' => (object)$catStats,
+    'yaslar' => $yasGruplari,
+    'odalar' => (object)$odaVerileri,
+    'dolaplar' => (object)$dolapVerileri,
+    'toplam' => (int)$toplamUrun,
+    'risk' => $riskStats,
+    'konum' => $_SESSION['aktif_sehir_ad'] ?? 'Tüm Lokasyonlar',
+]) ?>;
 </script>
+<script src="<?= varlik('assets/js/sayfalar/ozet.js') ?>"></script>
 </body>
 </html>

@@ -1,0 +1,10 @@
+{
+  "name": "stok-takip-testler",
+  "private": true,
+  "description": "Uçtan uca testler. Uygulamayı geçici bir klasöre kopyalar; geliştirme .env dosyasına dokunmaz.",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "mysql2": "^3.11.0"
+  }
+}

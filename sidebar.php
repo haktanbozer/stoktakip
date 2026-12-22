@@ -32,7 +32,8 @@ if ($isAdmin) {
 }
 ?>
 
-<div class="w-full md:w-64 flex-shrink-0 space-y-6">
+<!-- Mobilde gizli: aynı bağlantılar alt çubuktaki "Menü"de -->
+<div class="hidden md:block md:w-64 flex-shrink-0 space-y-6">
     
     <!-- 1. GENEL MENÜ (Tüm Kullanıcılar İçin) -->
     <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden transition-colors">

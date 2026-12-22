@@ -135,8 +135,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         throw new Exception("Şifre en az 8 karakter olmalıdır.");
                     }
                     $hashed = password_hash($password, PASSWORD_DEFAULT);
-                    $stmt = $pdo->prepare("UPDATE users SET username = ?, email = ?, password = ?, role = ? WHERE id = ?");
+                    $stmt = $pdo->prepare("UPDATE users SET username = ?, email = ?, password = ?, role = ?, remember_token = NULL, remember_token_expires = NULL WHERE id = ?");
                     $stmt->execute([$username, $email, $hashed, $role, $id]);
+                    if ($id === $_SESSION['user_id']) {
+                        $_SESSION['sifre_izi'] = sifreParmakIzi($hashed); // Kendi oturumu açık kalsın
+                    }
                 } else {
                     $stmt = $pdo->prepare("UPDATE users SET username = ?, email = ?, role = ? WHERE id = ?");
                     $stmt->execute([$username, $email, $role, $id]);
@@ -184,14 +187,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 $stmtName = $pdo->prepare("SELECT username FROM users WHERE id = ?");
                 $stmtName->execute([$silId]);
-                $silinenAd = $stmtName->fetchColumn() ?? 'Bilinmeyen';
+                $silinenAd = $stmtName->fetchColumn() ?: 'Bilinmeyen';
+
+                // Kullanıcının eklediği ürünler silinmez, işlemi yapan yöneticiye devredilir
+                $stmtDevir = $pdo->prepare("UPDATE products SET added_by_user_id = ? WHERE added_by_user_id = ?");
+                $stmtDevir->execute([$_SESSION['user_id'], $silId]);
+                $devredilen = $stmtDevir->rowCount();
 
                 $pdo->prepare("DELETE FROM user_city_assignments WHERE user_id = ?")->execute([$silId]);
                 $pdo->prepare("DELETE FROM users WHERE id = ?")->execute([$silId]);
                 $pdo->commit();
 
                 if (function_exists('auditLog')) {
-                    auditLog('SİLME', "Kullanıcı silindi: $silinenAd");
+                    auditLog('SİLME', "Kullanıcı silindi: $silinenAd ($devredilen ürün kaydı yöneticiye devredildi)");
                 }
                 $mesaj = "Kullanıcı başarıyla silindi.";
                 $mesajTuru = 'success';
@@ -357,7 +365,7 @@ require 'header.php';
                         <td class="p-3 text-right">
                             <a href="?duzenle=<?= $k['id'] ?>" class="text-blue-600 hover:text-blue-800 dark:text-blue-400 font-medium mr-3 text-xs bg-blue-50 dark:bg-blue-900/20 px-2.5 py-1 rounded">✏️️ Düzenle</a>
                             <?php if($k['id'] !== $_SESSION['user_id']): ?>
-                            <form method="POST" onsubmit="return confirm('Bu kullanıcıyı silmek istediğinize emin misiniz?')" class="inline">
+                            <form method="POST" data-onay="Bu kullanıcıyı silmek istediğinize emin misiniz? Eklediği ürünler silinmez, size devredilir." class="inline">
                                 <?php echo csrfAlaniniEkle(); ?>
                                 <input type="hidden" name="sil_id" value="<?= $k['id'] ?>">
                                 <button class="text-red-500 dark:text-red-400 hover:text-red-700 font-medium text-xs bg-red-50 dark:bg-red-900/20 px-2.5 py-1 rounded">🗑️ Sil</button>
@@ -372,7 +380,7 @@ require 'header.php';
     </div>
 </div>
 
-<script>
+<script nonce="<?= $cspNonce ?>">
 document.addEventListener('DOMContentLoaded', function() {
     const roleSelect = document.getElementById('roleSelect');
     const cityContainer = document.getElementById('cityContainer');

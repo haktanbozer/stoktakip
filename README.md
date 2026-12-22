@@ -26,11 +26,11 @@ Bu sistem sıradan bir liste uygulamasının ötesinde, gerçek ev dinamikleri v
 
 ### 3. ⏰ 10 Kademeli Akıllı Bildirim Sistemi (90, 60, 45, 30, 14, 7, 5, 3, 2, 1 Gün)
 * **Problem:** Ürünlerin tarihi geçmeden hemen önce fark edilememesi veya aylar öncesinden tüketim planlaması yapılamaması.
-* **Çözüm:** Sistem ürünlerin son kullanma tarihine **90, 60, 45, 30, 14, 7, 5, 3, 2 ve 1 gün kala** kademeli olarak hem web arayüzünde hem de e-posta bülteninde uyarı üretir.
+* **Çözüm:** Sistem ürünlerin son kullanma tarihine **90, 60, 45, 30, 14, 7, 5, 3, 2 ve 1 gün kala** kademeli olarak e-posta raporuna ekler; son 7 günde uygulama içinde de uyarır.
 
 ### 4. 🛒 Pazartesi Sabahı Akıllı Alışveriş Listesi Önerisi
 * **Problem:** Markete gitmeden önce dolapları tek tek açıp neyin bittiğini veya azaldığını kontrol etmeye vakit ayıramamak.
-* **Çözüm:** Her Pazartesi saat 09:00'da tetiklenen akıllı stok motoru, belirlenen kritik eşiğin altına düşen tüm temel gıda ve tüketim malzemelerini tespit eder ve doğrudan hazır bir alışveriş listesi olarak e-posta gönderir.
+* **Çözüm:** Cron görevi kuruluysa her Pazartesi çalışan stok motoru, belirlenen kritik eşiğin altına düşen tüm temel gıda ve tüketim malzemelerini tespit eder ve doğrudan hazır bir alışveriş listesi olarak e-posta gönderir.
 
 ### 5. 🤖 Google Gemini Destekli Akıllı Kiler Şefi (`sef.php`)
 * **Problem:** Dolapta kalan ve son kullanma tarihi yaklaşan malzemelerle ne yemek yapacağını bilememek.
@@ -42,28 +42,29 @@ Bu sistem sıradan bir liste uygulamasının ötesinde, gerçek ev dinamikleri v
 
 ### 7. 📱 Mobil Barkod Okuma ile Anında Tüketim
 * **Problem:** Dolaptan bir ürün aldığınızda stoktan düşmek için bilgisayar başına geçmenin zor olması.
-* **Çözüm:** Telefon kamerasıyla veya barkod okuyucu tabancayla ürün barkodunu tarayın; sistem ürünü anında tanır ve tek tıkla stoktan 1 adet düşer.
+* **Çözüm:** Telefon kamerasıyla veya barkod okuyucu tabancayla ürün barkodunu tarayın ya da ürünü adıyla arayın; tek dokunuşla 1 adet veya istediğiniz miktarı stoktan düşün. Yanlış dokunuş **Geri al** ile iptal edilir.
 
 ---
 
 ## 🔔 Kademeli Bildirim Eşikleri Mimarisi
 
-Sistem, ürünlerin son kullanma tarihine kalan gün sayısına göre **4 farklı önem seviyesinde (Severity)** otomatik bildirim üretir:
+Uygulama içindeki zil ile e-posta raporu farklı aralıklarda uyarır:
 
-| Kalan Gün | Bildirim Kademesi | Öncelik / Renk | Açıklama |
-| :---: | :---: | :---: | :--- |
-| **90 Gün** | Uzun Vadeli Takip | ⚪ Bilgi (Low) | Kilerde uzun ömürlü konserveler ve bakliyatlar için ilk erken uyarı |
-| **60 Gün** | 2 Ay Bildirimi | ⚪ Bilgi (Low) | Tüketim planlamasına dahil etme uyarısı |
-| **45 Gün** | 1.5 Ay Bildirimi | 🔵 Orta (Medium) | İlaçlar, vitaminler ve kuru gıdalar için ara kontrol |
-| **30 Gün** | 1 Ay Bildirimi | 🔵 Orta (Medium) | Ay bazlı menü planlamasına alma tavsiyesi |
-| **14 Gün** | 2 Hafta Bildirimi | 🟡 Yüksek (High) | Tüketim önceliğine geçiş |
-| **7 Gün** | 1 Hafta Bildirimi | 🟡 Yüksek (High) | Haftalık menüye zorunlu dahil etme |
-| **5 Gün** | 5 Gün Bildirimi | 🟠 Kritik (Critical) | Hızlı tüketim uyarısı |
-| **3 Gün** | 3 Gün Bildirimi | 🔴 Çok Kritik (Critical) | Acil tüketilmesi gereken taze ürünler (Süt, et, peynir vb.) |
-| **2 Gün** | 2 Gün Bildirimi | 🔴 Çok Kritik (Critical) | Kiler Şefi ile tarif üretilmesi önerilir |
-| **1 Gün** | Son Gün Uyarısı | 🔴 Son Çağrı (Critical) | Bozulmayı ve israfı önleyen son uyarı |
+| Kalan süre | 🔔 Uygulama içi bildirim | 📧 Günlük e-posta raporu |
+| :--- | :--- | :--- |
+| Tarihi geçmiş | 🔴 Kritik | Her gün listelenir |
+| 0–3 gün | 🔴 Kritik | Her gün listelenir |
+| 4–7 gün | 🟠 Yüksek | Her gün listelenir |
+| 8–15 gün | – | Her gün listelenir |
+| Daha uzun | – | Yalnızca tanımlı bildirim günlerinde (varsayılan 90, 60, 45, 30) |
 
-> 💡 **Not:** Bu eşikler veritabanındaki `notification_thresholds` tablosunda saklanır ve web panelindeki **Bildirim Ayarları** sayfasından dilediğiniz zaman güncellenebilir veya yeni günler eklenebilir.
+> 💡 **Not:** E-posta günleri **Bildirim Ayarları** sayfasından değiştirilir. Biten ürünler için SKT uyarısı gönderilmez.
+
+### Kritik stok uyarısı nasıl hesaplanır?
+
+* Aynı alt kategorideki (cinsteki) tüm paketler **şehir bazında toplanır**; marka ve dolap fark etmez.
+* Toplam, cinsin eşiğinin **altına** inince uyarı gelir. Eşik 1 ise ürün bitince, 2 ise son 1 tane kalınca. Eşik 0 ise uyarı gelmez.
+* Eşikler **Kategoriler** sayfasından değiştirilir. Bildirimler, ana sayfa, rapor ve e-posta aynı hesabı (`uygulama/stok.php` içindeki `stokGruplariSQL`) kullanır.
 
 ---
 
@@ -71,7 +72,7 @@ Sistem, ürünlerin son kullanma tarihine kalan gün sayısına göre **4 farkl�
 
 Kuruluma başlamadan önce sunucunuzun veya barındırma ortamınızın aşağıdaki gereksinimleri karşıladığından emin olun:
 
-* **PHP:** `7.4` veya `8.0+` (PHP 8.1 / 8.2 / 8.3 ile tam uyumludur)
+* **PHP:** `7.4` veya `8.0+` (7.4, 8.3, 8.4 ve 8.5 üzerinde otomatik test edilir)
 * **PHP Eklentileri (Extensions):**
   * `pdo_mysql` (Veritabanı iletişimi için zorunlu)
   * `fileinfo` (Excel/CSV yükleme güvenlik kontrolleri için)
@@ -122,7 +123,7 @@ Kurulum sihirbazında yer alan 6 ana bölümü yapılandırın:
    * **Kullanıcı Adı (`DB_USER`):** Veritabanı kullanıcı adı.
    * **Şifre (`DB_PASS`):** Veritabanı kullanıcısının şifresi.
 3. **👤 İlk Yönetici Hesabı:**
-   * Panele giriş yapacağınız yönetici kullanıcı adı, e-posta adresi ve en az 6 karakterli güçlü bir şifre belirleyin.
+   * Panele giriş yapacağınız yönetici kullanıcı adı, e-posta adresi ve en az 8 karakterli güçlü bir şifre belirleyin.
 4. **🛡️ Cron ve Güvenlik:**
    * **Cron Tokenı (`CRON_SECRET`):** Otomatik e-posta motorunun yetkisiz kişilerce tetiklenmesini engelleyen güvenlik anahtarıdır. Sistem sizin için **otomatik 32 karakterlik rastgele güvenli anahtar** üretir.
 5. **🤖 Google Gemini API (Opsiyonel):**
@@ -161,6 +162,7 @@ Eğer komut satırı veya FTP üzerinden manuel kurulum yapmayı tercih ediyorsa
    # --- UYGULAMA AYARLARI ---
    APP_ENV=production
    APP_URL="https://siteniz.com/stok-takip"
+   APP_TIMEZONE="Europe/Istanbul"
 
    # --- VERİTABANI AYARLARI ---
    DB_HOST=localhost
@@ -168,9 +170,8 @@ Eğer komut satırı veya FTP üzerinden manuel kurulum yapmayı tercih ediyorsa
    DB_USER=stok_kullanici
    DB_PASS=parolaniz
 
-   # Cron ve Güvenlik
+   # Cron ve Güvenlik (zorunlu: boşsa cron-mail.php web üzerinden çalışmaz)
    CRON_SECRET=rastgele_guclu_bir_anahtar_giriniz
-   APP_URL=https://siteniz.com/stok-takip
 
    # --- GOOGLE GEMINI API ---
    GEMINI_API_KEY=AIzaSy...
@@ -218,6 +219,18 @@ Terminalden `crontab -e` komutunu çalıştırın ve aşağıdaki satırları ek
 
 ---
 
+## 🔄 Kurulu Sistemi Güncelleme
+
+1. Veritabanını ve uygulama klasörünü (`.env` ve `.htaccess` dahil) yedekleyin.
+2. Yeni dosyaları var olanların üzerine kopyalayın. `.env`, `logs/` ve `sessions/` klasörlerine dokunmayın; `install.php`, `testler/`, `araclar/` ve `.github/` sunucuda gerekmez.
+3. `.env` içinde `CRON_SECRET` ve doğru bir `APP_URL` olduğundan emin olun.
+4. Siteyi açın. Tablolar ilk açılışta kendiliğinden güncellenir; eksik birincil anahtarlar ve tablo bağlantıları onarılır.
+5. **Yönetim > Sistem Logları** sayfasında hata olup olmadığına bakın.
+
+Geri dönmek gerekirse dosyaları ve veritabanını **birlikte** yedekten yükleyin.
+
+---
+
 ## 📱 PWA (Mobil Uygulama Olarak Kurulum)
 
 Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak destekler:
@@ -231,8 +244,17 @@ Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak des
 
 ## 🛡️ Güvenlik Tavsiyeleri (Canlı Sunucu İçin)
 
-* **`install.php` Güvenliği:** Kurulum tamamlandığında sistem `installed.lock` oluşturarak sihirbazı otomatik kilitler. Ek güvenlik için kurulum tamamlandıktan sonra `install.php` dosyasını sunucunuzdan silebilir veya adını değiştirebilirsiniz.
-* **`.env` Dosyası:** Web sunucunuzdaki `.htaccess` dosyası `.env`, `.log` ve `sessions/` dizinlerine dışarıdan doğrudan erişimi varsayılan olarak engeller. Bu dosyayı asla silmeyin.
+* **`install.php` Güvenliği:** Kurulum tamamlandığında sistem `installed.lock` oluşturarak sihirbazı kilitler. Kilit dosyası kaybolursa ve veritabanında kullanıcı varsa kilit kendiliğinden yeniden oluşturulur. Yine de kurulumdan sonra `install.php` dosyasını sunucudan silmeniz önerilir.
+* **`.env` Dosyası:** Depoda yer almaz; `.env.example` şablonundan veya kurulum sihirbazıyla oluşturulur. Git'e eklemeyin.
+* **`CRON_SECRET`:** Zorunludur. Eski sürümlerdeki varsayılan anahtar artık kabul edilmez. Anahtarı URL yerine `X-Cron-Token` başlığıyla da gönderebilirsiniz.
+* **`.htaccess`:** `.env`, `.git/`, `logs/`, `sessions/`, yedek dosyaları ve yalnızca içeriden kullanılan PHP dosyalarını dışarıya kapatır. Bu dosyayı silmeyin.
+* **Nginx kullanıyorsanız** `.htaccess` çalışmaz; sunucu ayarına şunu ekleyin:
+  ```nginx
+  location ~ /\.(?!well-known) { deny all; }
+  location ~ /(logs|sessions|PHPMailer|araclar|uygulama|testler)/ { deny all; }
+  location ~ /(cekirdek|db|migrations|header|sidebar)\.php$ { deny all; }
+  location ~ \.(sql|log|bak|old|lock|md|ini|sh|zip|gz)$ { deny all; }
+  ```
 * **HTTPS Kullanımı:** Kamera ile barkod tarama özelliğinin (WebRTC) iOS Safari ve Android Chrome üzerinde çalışabilmesi için sitenizin **HTTPS (SSL)** protokolüyle çalışması gerekmektedir (Yerel ağda `localhost` üzerinde SSL olmadan da çalışır).
 
 ---
@@ -243,20 +265,27 @@ Stok Takip, modern **Progressive Web App (PWA)** standartlarını tam olarak des
 stok-takip/
 ├── icons/                  # PWA mobil uygulama ikonları (72x72 -> 512x512)
 ├── logs/                   # Güvenli sistem ve hata logları (.htaccess ile kilitli)
-├── PHPMailer/              # SMTP e-posta gönderim kütüphanesi (v6.9)
+├── assets/                 # Derlenmiş CSS, ortak JS ve yerel kütüphaneler (CDN kullanılmaz)
+├── uygulama/               # Sayfaların ortak kullandığı iş kuralları (web'e kapalı)
+├── testler/                # Uçtan uca testler
+├── araclar/                # CSS derleme ayarları (yalnızca geliştirme için)
+├── PHPMailer/              # SMTP e-posta gönderim kütüphanesi (v7.0)
 ├── sessions/               # Güvenli PHP oturum dosyaları
 ├── ajax.php                # Dinamik AJAX uç noktaları ve API işlemleri
 ├── bildirim-ayarlari.php   # Bildirim günleri ve kritik eşik tercihleri
 ├── cron-mail.php           # Otomatik e-posta bildirim motoru (SKT & Alışveriş)
-├── db.php                  # PDO bağlantısı, CSP nonce'ları, oturum ve güvenlik kalkanı
+├── cekirdek.php            # .env, oturum, CSRF, CSP, loglama (veritabanından bağımsız)
+├── db.php                  # PDO bağlantısı ve giriş kontrolü
+├── migrations.php          # Şema güncellemeleri (her sürüm yalnızca bir kez çalışır)
 ├── envanter.php            # Gelişmiş filtreleme ve arama destekli stok listesi
 ├── excel-export.php        # CSV / Excel dışa aktarma servisi
 ├── excel-import.php        # Toplu CSV / Excel içe aktarma servisi
-├── hizli-tuket.php         # Kamera ile anında barkod okuma ve tüketim ekranı
+├── hizli-tuket.php         # Barkod, kamera veya isimle ürün bulup stoktan düşme
 ├── install.php             # Tek tıkla otomatik kurulum sihirbazı (Turnkey Installer)
 ├── kategoriler.php         # Kategori, alt kategori ve cins yönetim paneli
 ├── login.php               # Güvenli giriş ekranı ve brute-force koruması
 ├── mekan-yonetimi.php      # Şehir, mekan, oda ve dolap yönetim paneli
+├── rapor.php               # Envanter raporu, kategori / cins dağılımı ve PDF
 ├── sef.php                 # Yapay zeka destekli Akıllı Kiler Şefi (Google Gemini)
 ├── toplu-ekle.php          # Çoklu ürün giriş tablosu (Kamera + Barkod Sorgulama)
 ├── urun-ekle.php           # Adım adım ürün ekleme sihirbazı
@@ -268,6 +297,35 @@ stok-takip/
 ├── .htaccess               # Apache güvenlik ve mod_rewrite başlıkları
 └── README.md               # Kapsamlı proje dokümantasyonu
 ```
+
+---
+
+## 📱 Günlük Kullanım
+
+* **Hızlı ekleme:** Barkod en üsttedir. Son kullandığınız dolap o cihazda hatırlanır; **Kaydet ve Yeni Ekle** ile art arda ürün girebilirsiniz.
+* **Aynı ürün:** Aynı dolapta aynı ürün, aynı SKT ve birimle zaten varsa yeni satır açılmaz, miktarı artar. Açık paketler ayrı izlenir.
+* **Barkod hafızası:** Ürün bitse veya silinse de barkodu tanınır.
+* **Biten ürünler:** Listelerden kalkar ama "tükendi" uyarısı ve geçmişi korunur. Artık almayacaklarınızı Envanter > **Tükenenler** görünümünden silebilirsiniz.
+* **Rapor:** Kategoriye tıklayınca cinsler açılır. Aynı ürünün farklı dolaplardaki kayıtları tek çeşit sayılır.
+* **Geri al:** Tüketimden sonra çıkan bildirimdeki **Geri al** düğmesi işlemi iptal eder (yalnızca işlemi yapan kişi, en geç 10 dakika içinde).
+* **Ad düzenleme:** Şehir, mekan, oda ve dolap adları **Yönetim > Mekan & Dolaplar** sayfasındaki ✏️ düğmesiyle değiştirilir.
+* **Şifremi unuttum:** Giriş ekranındaki bağlantı, 30 dakika geçerli ve tek kullanımlık bir e-posta gönderir. Çalışması için `.env` içinde SMTP ayarları ve doğru bir `APP_URL` gerekir.
+* **Mobil:** Alt çubukta Özet, Envanter, Ekle ve Tüket; diğer her şey **Menü** düğmesindedir.
+
+---
+
+## 🧑‍💻 Geliştirme Notları
+
+* **Testler:** `testler/` klasöründeki uçtan uca testler her push'ta GitHub Actions ile PHP 7.4 / 8.3 / 8.4 / 8.5 ve MySQL / MariaDB üzerinde çalışır. Yerelde çalıştırmak için (test veritabanı **silinip yeniden kurulur**, adı `_test` ile bitmelidir):
+  ```bash
+  cd testler && npm install && npx playwright install chromium && TEST_DB_USER=root TEST_DB_PASS=parola npm test
+  ```
+* **CSS:** PHP veya JS dosyalarında yeni bir Tailwind sınıfı kullandığınızda CSS'i yeniden derleyin:
+  ```bash
+  cd araclar && npm install && npm run css
+  ```
+* **JavaScript:** Güvenlik politikası (CSP) `onclick="..."` gibi satır içi olayları engeller. `addEventListener` veya `assets/js/app.js` içindeki `data-*` özniteliklerini kullanın; sayfa içi `<script>` etiketlerine `nonce="<?= $cspNonce ?>"` ekleyin.
+* **Veritabanı değişiklikleri:** `db.php` içindeki `SEMA_SURUMU` değerini artırıp `migrations.php` dosyasına yeni bir blok ekleyin.
 
 ---
 

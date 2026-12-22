@@ -1,6 +1,7 @@
 <?php
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/urun.php';
 
 // Güvenlik & Yetki Kontrolü (Loglu)
 if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'ADMIN') {
@@ -57,6 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt =$pdo->prepare("INSERT INTO categories (id, name, sub_categories) VALUES (?, ?, ?)");
                 try {
                     $stmt->execute([$id,$isim, '']);
+                    kategorileriBagla($pdo); // Bu adla önceden girilmiş kayıtlar varsa bağla
                     if (function_exists('auditLog')) auditLog('EKLEME', "Yeni kategori eklendi: $isim");
                     $mesaj = "Ana kategori oluşturuldu: $isim";
                     $mesajTuru = 'success';
@@ -110,7 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $subCatsString = implode(',',$doluOlanlar);
         }
 
-        try {
+        $ayniAd = $pdo->prepare("SELECT COUNT(*) FROM categories WHERE name = ? AND id != ?");
+        $ayniAd->execute([$yeniIsim, $id]);
+
+        if ($yeniIsim === '' || $ayniAd->fetchColumn() > 0) {
+            $mesaj = $yeniIsim === '' ? "Kategori adı boş bırakılamaz." : "Bu isimde bir kategori zaten mevcut.";
+            $mesajTuru = 'error';
+        } else try {
             $pdo->beginTransaction();
 
             $stmtOld =$pdo->prepare("SELECT name FROM categories WHERE id = ?");
@@ -120,12 +128,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt =$pdo->prepare("UPDATE categories SET name = ?, sub_categories = ? WHERE id = ?");
             $stmt->execute([$yeniIsim, $subCatsString,$id]);
 
-            if ($eskiIsim && $eskiIsim !==$yeniIsim) {
-                $stmtProd =$pdo->prepare("UPDATE products SET category = ? WHERE category = ?");
-                $stmtProd->execute([$yeniIsim,$eskiIsim]);
-
-                $stmtPT =$pdo->prepare("UPDATE product_types SET category = ? WHERE category = ?");
-                $stmtPT->execute([$yeniIsim,$eskiIsim]);
+            // Kayıtlar kimlikle bağlıdır; burada yalnızca adın kopyası güncellenir
+            if ($eskiIsim && $eskiIsim !== $yeniIsim) {
+                kategoriAdiniYay($pdo, $id, $eskiIsim, $yeniIsim);
             }
 
             $pdo->commit();
@@ -151,8 +156,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $katAdi =$stmtKat->fetchColumn();
 
         if ($katAdi) {
-            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category = ?");
-            $stmtSay->execute([$katAdi]);
+            $stmtSay =$pdo->prepare("SELECT COUNT(*) FROM products WHERE category_id = ? AND quantity > 0");
+            $stmtSay->execute([$silId]);
             $urunSayisi =$stmtSay->fetchColumn();
 
             if ($urunSayisi > 0) {$mesaj = "Bu kategori silinemez! İçinde kayıtlı {$urunSayisi} adet ürün bulunmaktadır. Önce ürünleri başka kategoriye taşıyın.";
@@ -172,8 +177,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $katAdi      = trim($_POST['tip_kategori'] ?? '');
         $altKatAdi   = trim($_POST['tip_alt_kategori'] ?? '');
         $tipAdi      = !empty($_POST['tip_adi']) ? trim($_POST['tip_adi']) : $altKatAdi;
-        $varsayBirim = trim($_POST['tip_birim'] ?? 'Adet');
-        $esik        = (float)($_POST['tip_esik'] ?? 1.00);
+        $varsayBirim = birimDogrula($_POST['tip_birim'] ?? 'Adet');
+        $esik        = max(0, (float)($_POST['tip_esik'] ?? 1.00));
 
         if (empty($altKatAdi) || empty($katAdi)) {
             $mesaj = "Kategori ve Alt Kategori zorunludur.";
@@ -185,9 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $mesaj = "Bu ürün tipi zaten kayıtlı.";
                 $mesajTuru = 'warning';
             } else {
-                $id = 'pt_' . uniqid();
-                $ins = $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)");
-                $ins->execute([$id, $tipAdi, $katAdi, $altKatAdi, $varsayBirim, $esik]);
+                urunTipiOlustur($pdo, $tipAdi, $katAdi, $altKatAdi, $varsayBirim, $esik);
                 if (function_exists('auditLog')) auditLog('EKLEME', "Yeni ürün tipi eklendi: $tipAdi ($katAdi > $altKatAdi, Eşik: $esik $varsayBirim)");
                 $mesaj = "Ürün tipi başarıyla eklendi: $tipAdi";
                 $mesajTuru = 'success';
@@ -198,8 +201,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 6. ÜRÜN TİPİ EŞİK / BİRİM GÜNCELLEME
     elseif (isset($_POST['urun_tipi_guncelle'])) {
         $tipId = $_POST['tip_id'];
-        $esik  = (float)$_POST['guncel_esik'];
-        $birim = trim($_POST['guncel_birim']);
+        $esik  = max(0, (float)($_POST['guncel_esik'] ?? 1));
+        $birim = birimDogrula($_POST['guncel_birim'] ?? 'Adet');
 
         $upd = $pdo->prepare("UPDATE product_types SET min_threshold = ?, default_unit = ? WHERE id = ?");
         $upd->execute([$esik, $birim, $tipId]);
@@ -250,7 +253,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $mesajTuru = 'success';
         } catch (Exception $e) {
             $pdo->rollBack();
-            $mesaj = "Optimizasyon sırasında hata oluştu: " . $e->getMessage();
+            $mesaj = "Optimizasyon sırasında bir hata oluştu.";
+            sistemLogla("Optimizasyon hatası: " . $e->getMessage(), 'ERROR');
             $mesajTuru = 'error';
         }
     }
@@ -270,18 +274,21 @@ if (isset($_GET['basarili'])) {$mesaj = "İşlem başarıyla kaydedildi.";
 
 $sql = "SELECT c.*, COUNT(p.id) as urun_sayisi 
         FROM categories c 
-        LEFT JOIN products p ON p.category = c.name 
+        LEFT JOIN products p ON p.category_id = c.id AND p.quantity > 0 
         GROUP BY c.id 
         ORDER BY c.name ASC";
 $kategoriler = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 
 // Tüm ürün tiplerini (cinsleri) ve stok özetlerini çek
-$tiplerSQL = "SELECT pt.*, COUNT(p.id) as urun_sayisi, COALESCE(SUM(p.quantity), 0) as toplam_stok
+$tiplerSQL = "SELECT pt.*, COUNT(p.id) as kayit_sayisi, COUNT(CASE WHEN p.quantity > 0 THEN 1 END) as urun_sayisi, COALESCE(SUM(p.quantity), 0) as toplam_stok
               FROM product_types pt
               LEFT JOIN products p ON p.product_type_id = pt.id
               GROUP BY pt.id
               ORDER BY pt.category ASC, pt.name ASC";
 $tumTipler = $pdo->query($tiplerSQL)->fetchAll(PDO::FETCH_ASSOC);
+
+// Bu sayfa tüm konumları gösterir; hangi cins hangi şehirde azaldı?
+$azalanCinsler = azalanSehirler($pdo->query(azalanStoklarSQL())->fetchAll());
 
 require 'header.php';
 
@@ -451,10 +458,10 @@ require 'header.php';
                         🏷️ Alt Kategori Kritik Stok Eşikleri
                     </h3>
                     <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Alt kategorileriniz için (örn: Bulaşık Deterjanı, Kaşar Peyniri, Siyez Bulguru) evde bulunması gereken minimum kritik stok seviyesini ve birimini buradan yönetebilirsiniz.
+                        Alt kategorileriniz için (örn: Bulaşık Deterjanı, Kaşar Peyniri, Siyez Bulguru) evde bulunması gereken minimum kritik stok seviyesini ve birimini buradan yönetebilirsiniz. Bir şehirdeki toplam stok eşiğin <strong>altına</strong> inince uyarı gelir: eşik 1 ise ürün bitince, 2 ise son 1 tane kalınca. Uyarı istemiyorsanız 0 yazın.
                     </p>
                 </div>
-                <form method="POST" onsubmit="return confirm('Tüm 254 alt kategorinin birimleri (Adet, Paket, Kg, Litre) ve kritik stok eşikleri ev/kiler düzenine göre otomatik optimize edilsin mi?')" class="shrink-0">
+                <form method="POST" data-onay="Et/Tavuk/Balık hariç TÜM alt kategori ve ürünlerin birimi Adet, kritik eşiği 1 yapılacak. Elle girdiğiniz eşikler silinir. Devam edilsin mi?" class="shrink-0">
                     <?php echo csrfAlaniniEkle(); ?>
                     <button type="submit" name="tumunu_akilli_optimize_et" value="1" class="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-md shadow-emerald-500/20 transition flex items-center gap-2 cursor-pointer">
                         ⚡ Tümünü Akıllı Optimize Et
@@ -526,13 +533,15 @@ require 'header.php';
                             <?php foreach($tumTipler as $t): 
                                 $toplamStok = (float)$t['toplam_stok'];
                                 $esikMiktar = (float)$t['min_threshold'];
-                                $stokRozet = ($toplamStok <= 0) 
+                                $stokRozet = !$t['kayit_sayisi']
+                                    ? '<span class="text-slate-400">Kayıt yok</span>'
+                                    : (($toplamStok <= 0) 
                                     ? '<span class="text-red-600 font-bold">0 ' . htmlspecialchars($t['default_unit']) . ' (Tükendi)</span>' 
-                                    : (($toplamStok <= $esikMiktar) 
-                                        ? '<span class="text-amber-600 font-bold">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . ' (Kritik)</span>' 
-                                        : '<span class="text-slate-700 dark:text-slate-300 font-medium">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . '</span>');
+                                    : (isset($azalanCinsler[$t['id']]) 
+                                        ? '<span class="text-amber-600 font-bold">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . ' (Kritik: ' . htmlspecialchars($azalanCinsler[$t['id']]) . ')</span>' 
+                                        : '<span class="text-slate-700 dark:text-slate-300 font-medium">' . $toplamStok . ' ' . htmlspecialchars($t['default_unit']) . '</span>'));
                             ?>
-                                <tr class="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                                <tr id="tip-<?= htmlspecialchars($t['id']) ?>" class="scroll-mt-28 target:bg-amber-50 dark:target:bg-amber-900/20 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                                     <td class="p-3 font-bold text-slate-800 dark:text-white">
                                         🏷️ <?= htmlspecialchars($t['name']) ?>
                                         <span class="block text-xs font-normal text-slate-400"><?= (int)$t['urun_sayisi'] ?> paket kayıtlı</span>
@@ -552,7 +561,7 @@ require 'header.php';
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="urun_tipi_guncelle" value="1">
                                             <input type="hidden" name="tip_id" value="<?= $t['id'] ?>">
-                                            <input type="number" step="0.01" name="guncel_esik" value="<?= $esikMiktar ?>" class="w-16 p-1 border rounded text-xs text-center border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white">
+                                            <input type="number" step="0.01" min="0" name="guncel_esik" value="<?= $esikMiktar ?>" class="w-16 p-1 border rounded text-xs text-center border-amber-300 dark:border-amber-600 dark:bg-slate-700 dark:text-white">
                                             <select name="guncel_birim" class="p-1 border rounded text-xs dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                                                 <?php foreach(['Adet', 'Paket', 'Kg', 'Litre'] as $b): ?>
                                                     <option value="<?= $b ?>" <?= $b == $t['default_unit'] ? 'selected' : '' ?>><?= $b ?></option>

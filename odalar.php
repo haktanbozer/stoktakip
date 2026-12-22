@@ -45,13 +45,12 @@ $sql = "SELECT
             p.quantity,
             p.unit,
             p.expiry_date,
-            p.is_opened,
-            p.min_quantity
+            p.is_opened
         FROM rooms r
         JOIN locations l ON r.location_id = l.id 
         JOIN cities c ON l.city_id = c.id 
         LEFT JOIN cabinets cab ON cab.room_id = r.id
-        LEFT JOIN products p ON p.cabinet_id = cab.id
+        LEFT JOIN products p ON p.cabinet_id = cab.id AND p.quantity > 0
         $where
         ORDER BY l.name ASC, r.name ASC, cab.name ASC, p.name ASC";
 
@@ -91,8 +90,7 @@ foreach ($rows as $row) {
                 'quantity'     => $row['quantity'],
                 'unit'         => $row['unit'],
                 'expiry_date'  => $row['expiry_date'],
-                'is_opened'    => $row['is_opened'],
-                'min_quantity' => $row['min_quantity']
+                'is_opened'    => $row['is_opened']
             ];
             $odalar[$rid]['toplam_urun']++;
         }
@@ -239,7 +237,7 @@ require 'header.php';
                                                                                         <span class="text-[10px] text-slate-400 block"><?= htmlspecialchars($p['brand']) ?></span>
                                                                                     <?php endif; ?>
                                                                                 </td>
-                                                                                <td class="py-1.5 text-right font-medium whitespace-nowrap <?= ((float)$p['quantity'] <= (float)$p['min_quantity']) ? 'text-red-500 font-bold' : 'text-slate-600 dark:text-slate-300' ?>">
+                                                                                <td class="py-1.5 text-right font-medium whitespace-nowrap <?= ((float)$p['quantity'] <= 0) ? 'text-red-500 font-bold' : 'text-slate-600 dark:text-slate-300' ?>">
                                                                                     <?= (float)$p['quantity'] . ' ' . htmlspecialchars($p['unit']) ?>
                                                                                 </td>
                                                                                 <td class="py-1.5 text-right whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400">

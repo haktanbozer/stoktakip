@@ -17,7 +17,7 @@ if ($hepsi || $notifId) {
     if ($hepsi) {
         // Tüm bildirimleri okundu olarak işaretle
         if ($role === 'ADMIN') {
-            $pdo->query("UPDATE notifications SET is_read = 1 WHERE is_read = 0");
+            $pdo->query("UPDATE notifications SET is_read = 1, timestamp = NOW() WHERE is_read = 0");
         } else {
             $stmt = $pdo->prepare("
                 UPDATE notifications n
@@ -26,7 +26,7 @@ if ($hepsi || $notifId) {
                 JOIN rooms r ON c.room_id = r.id
                 JOIN locations l ON r.location_id = l.id
                 JOIN user_city_assignments uca ON l.city_id = uca.city_id
-                SET n.is_read = 1 
+                SET n.is_read = 1, n.timestamp = NOW() 
                 WHERE n.is_read = 0 AND uca.user_id = ?
             ");
             $stmt->execute([$userId]);
@@ -39,7 +39,7 @@ if ($hepsi || $notifId) {
 
         // 2. Yetki Kontrolü: Admin tüm bildirimleri kapatabilir, User sadece atandığı şehirdekileri kapatabilir
         if ($role === 'ADMIN') {
-            $stmt = $pdo->prepare("UPDATE notifications SET is_read = 1 WHERE id = ?");
+            $stmt = $pdo->prepare("UPDATE notifications SET is_read = 1, timestamp = NOW() WHERE id = ?");
             $stmt->execute([$notifId]);
         } else {
             $stmt = $pdo->prepare("
@@ -49,7 +49,7 @@ if ($hepsi || $notifId) {
                 JOIN rooms r ON c.room_id = r.id
                 JOIN locations l ON r.location_id = l.id
                 JOIN user_city_assignments uca ON l.city_id = uca.city_id
-                SET n.is_read = 1 
+                SET n.is_read = 1, n.timestamp = NOW() 
                 WHERE n.id = ? AND uca.user_id = ?
             ");
             $stmt->execute([$notifId, $userId]);

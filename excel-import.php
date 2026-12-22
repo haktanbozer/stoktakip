@@ -2,16 +2,12 @@
 // excel-import.php - Excel'den (CSV) Toplu Ürün Yükleme
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/konum.php';
+require_once __DIR__ . '/uygulama/urun.php';
 
 if (!isset($cspNonce)) { $cspNonce = ''; }
 
-if (($_SESSION['role'] ?? '') !== 'ADMIN') {
-    $stmtSehir = $pdo->prepare("SELECT c.* FROM cities c JOIN user_city_assignments uca ON c.id = uca.city_id WHERE uca.user_id = ? ORDER BY c.name ASC");
-    $stmtSehir->execute([$_SESSION['user_id']]);
-    $sehirler = $stmtSehir->fetchAll();
-} else {
-    $sehirler = $pdo->query("SELECT * FROM cities ORDER BY name ASC")->fetchAll();
-}
+$sehirler = kullaniciSehirleri($pdo);
 $aktifSehirId = $_SESSION['aktif_sehir_id'] ?? '';
 
 $sonuc = ['basarili' => 0, 'hatali' => 0, 'hatalar' => []];
@@ -23,8 +19,8 @@ if (isset($_GET['sablon_indir'])) {
     header('Content-Disposition: attachment; filename="StokTakip_Sablon.csv"');
     $out = fopen('php://output', 'w');
     fprintf($out, chr(0xEF).chr(0xBB).chr(0xBF));
-    fputcsv($out, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min Miktar', 'SKT'], ';');
-    fputcsv($out, ['8690504000000', 'Taze Kaşar', 'Sütaş Taze Kaşar 400g', 'Sütaş', 'Gıda', 'Peynir', '2', 'Paket', '1', '2027-12-31'], ';');
+    fputcsv($out, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min Miktar', 'SKT'], ';', '"', '\\');
+    fputcsv($out, ['8690504000000', 'Taze Kaşar', 'Sütaş Taze Kaşar 400g', 'Sütaş', 'Gıda', 'Peynir', '2', 'Paket', '1', '2027-12-31'], ';', '"', '\\');
     fclose($out);
     exit;
 }
@@ -38,21 +34,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
     if (empty($cabId)) {
         $sonuc['hatalar'][] = "Lütfen ürünlerin ekleneceği hedef dolabı seçin.";
     } else {
-        // IDOR Koruması: cabinet_id'nin kullanıcının yetkili şehrine ait olduğunu doğrula
-        $isAdmin = ($_SESSION['role'] ?? '') === 'ADMIN';
-        $cabYetkili = true;
-        if (!$isAdmin) {
-            $stmtCabChk = $pdo->prepare("SELECT COUNT(*) FROM cabinets cab
-                JOIN rooms r ON cab.room_id = r.id
-                JOIN locations l ON r.location_id = l.id
-                JOIN user_city_assignments uca ON l.city_id = uca.city_id AND uca.user_id = ?
-                WHERE cab.id = ?");
-            $stmtCabChk->execute([$_SESSION['user_id'], $cabId]);
-            if ($stmtCabChk->fetchColumn() == 0) {
-                $cabYetkili = false;
-                $sonuc['hatalar'][] = "Bu dolaba yükleme yetkiniz yok.";
-                sistemLogla("IDOR Girişimi - Yetkisiz dolaba CSV yükleme: user={$_SESSION['user_id']}, cabinet=$cabId", 'SECURITY');
-            }
+        $cabYetkili = erisilebilirDolapAdi($pdo, $cabId, 'CSV yükleme') !== null;
+        if (!$cabYetkili) {
+            $sonuc['hatalar'][] = "Bu dolaba yükleme yetkiniz yok.";
         }
 
         if ($cabYetkili && (!isset($_FILES['csv_file']) || $_FILES['csv_file']['error'] !== UPLOAD_ERR_OK)) {
@@ -74,13 +58,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                 if (!in_array($mimeType, $allowedMimes)) {
                     $sonuc['hatalar'][] = "Geçersiz dosya türü ({$mimeType}). Sadece CSV dosyası kabul edilir.";
                 } else {
-                    // Mevcut ürün tiplerini al
-                    $mevcutTipler = $pdo->query("SELECT id, name, min_threshold FROM product_types")->fetchAll(PDO::FETCH_ASSOC);
-
                     // Dosyayı aç ve oku
                     if (($handle = fopen($fileTmp, "r")) !== FALSE) {
                         // İlk satırı (başlıkları) atla
-                        $header = fgetcsv($handle, 65536, ";"); 
+                        $header = fgetcsv($handle, 65536, ';', '"', '\\'); 
                         
                         // BOM temizliği
                         if (isset($header[0])) {
@@ -90,8 +71,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                         // Sütun formatı algılama: Yeni formatta 10+ sütun vardır (Ürün Tipi 2. sütundadır)
                         $isNewFormat = count($header) >= 10;
 
+                        // Tek transaction ile hem hızlı hem yarım kalmayan yükleme
+                        $tipler = []; // Aynı cins için sorgu bir kez yapılır
+                        $pdo->beginTransaction();
+
                         $satirNo = 1;
-                        while (($data = fgetcsv($handle, 65536, ";")) !== FALSE) {
+                        while (($data = fgetcsv($handle, 65536, ';', '"', '\\')) !== FALSE) {
                             $satirNo++;
                             if (empty(array_filter($data))) continue; // Boş satırı atla
 
@@ -133,33 +118,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                                 continue;
                             }
 
-                            // Ürün tipi eşleştirme / otomatik oluşturma
-                            $pTypeId = null;
-                            if (!empty($pType)) {
-                                foreach ($mevcutTipler as $mt) {
-                                    if (mb_strtolower($mt['name'], 'UTF-8') === mb_strtolower($pType, 'UTF-8')) {
-                                        $pTypeId = $mt['id'];
-                                        $minQty  = (float)$mt['min_threshold'];
-                                        break;
-                                    }
-                                }
-                                if (!$pTypeId) {
-                                    $pTypeId = 'pt_' . uniqid();
-                                    $pdo->prepare("INSERT INTO product_types (id, name, category, sub_category, default_unit, min_threshold) VALUES (?,?,?,?,?,?)")
-                                        ->execute([$pTypeId, $pType, $kategori, $altKat, $birim, $minQty]);
-                                    $mevcutTipler[] = ['id' => $pTypeId, 'name' => $pType, 'min_threshold' => $minQty];
-                                }
-                            }
-
                             try {
-                                $id = uniqid('prod_');
-                                $stmt = $pdo->prepare("INSERT INTO products
-                                    (id, name, barcode, brand, product_type, product_type_id, category, sub_category, quantity, min_quantity, unit,
-                                     cabinet_id, purchase_date, expiry_date, is_opened, added_by_user_id)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)");
-                                $stmt->execute([
-                                    $id, $ad, $barkod ?: null, $marka ?: null, $pType ?: null, $pTypeId, $kategori, $altKat, $miktar, $minQty, $birim,
-                                    $cabId, date('Y-m-d'), $skt, $_SESSION['user_id']
+                                // Cins: önce kendi kategorisinde, sonra herhangi bir kategoride aranır; yoksa oluşturulur
+                                $tip = null;
+                                if ($pType !== '') {
+                                    $anahtar = mb_strtolower($kategori . '|' . $pType, 'UTF-8');
+                                    $tip = $tipler[$anahtar] = $tipler[$anahtar]
+                                        ?? urunTipiBul($pdo, $kategori, $pType)
+                                        ?? urunTipiAdlaBul($pdo, $pType)
+                                        ?? urunTipiOlustur($pdo, $pType, $kategori, $altKat, $birim, $minQty);
+                                }
+                                urunEkle($pdo, [
+                                    'name' => $ad, 'barcode' => $barkod ?: null, 'brand' => $marka ?: null,
+                                    'product_type' => $pType ?: ($altKat ?: null), 'product_type_id' => $tip['id'] ?? null,
+                                    'category' => $kategori, 'sub_category' => $altKat,
+                                    'quantity' => $miktar, 'min_quantity' => $tip['min_threshold'] ?? $minQty, 'unit' => $birim,
+                                    'cabinet_id' => $cabId, 'purchase_date' => date('Y-m-d'), 'expiry_date' => $skt,
                                 ]);
                                 $sonuc['basarili']++;
                             } catch (PDOException $e) {
@@ -167,6 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                                 $sonuc['hatalar'][] = "Satır $satirNo ($ad): Veritabanı hatası.";
                             }
                         }
+                        $pdo->commit();
                         fclose($handle);
 
                         if (function_exists('auditLog') && $sonuc['basarili'] > 0) {
@@ -241,7 +216,7 @@ require 'header.php';
                     <div class="grid grid-cols-2 gap-3 mb-3">
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Şehir</label>
-                            <select id="g_city" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalMekanYukle()">
+                            <select id="g_city" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white">
                                 <option value="">Seçiniz</option>
                                 <?php foreach ($sehirler as $s): ?>
                                     <option value="<?= $s['id'] ?>" <?= ($aktifSehirId == $s['id']) ? 'selected' : '' ?>><?= htmlspecialchars($s['name']) ?></option>
@@ -250,13 +225,13 @@ require 'header.php';
                         </div>
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Mekan</label>
-                            <select id="g_loc" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalOdaYukle()" disabled>
+                            <select id="g_loc" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" disabled>
                                 <option value="">Önce şehir</option>
                             </select>
                         </div>
                         <div>
                             <label class="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Oda</label>
-                            <select id="g_room" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" onchange="globalDolapYukle()" disabled>
+                            <select id="g_room" class="w-full p-2 border rounded text-sm dark:bg-slate-700 dark:border-slate-600 dark:text-white" disabled>
                                 <option value="">Önce mekan</option>
                             </select>
                         </div>
@@ -291,53 +266,6 @@ require 'header.php';
     </div>
 </div>
 
-<script nonce="<?= $cspNonce ?>">
-// ===== CASCADE LOKASYON YÜKLEME =====
-async function globalMekanYukle() {
-    const cityId = document.getElementById('g_city').value;
-    const locSel = document.getElementById('g_loc');
-    locSel.innerHTML = '<option value="">Yükleniyor...</option>'; locSel.disabled = true;
-    document.getElementById('g_room').innerHTML = '<option value="">Önce mekan</option>'; document.getElementById('g_room').disabled = true;
-    document.getElementById('g_cab').innerHTML  = '<option value="">Önce oda</option>'; document.getElementById('g_cab').disabled   = true;
-
-    if (!cityId) { locSel.innerHTML = '<option value="">Önce şehir</option>'; return; }
-
-    const data = await fetch(`ajax.php?islem=get_mekanlar&id=${cityId}`).then(r => r.json()).catch(() => []);
-    locSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => locSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
-    locSel.disabled = false;
-}
-
-async function globalOdaYukle() {
-    const locId = document.getElementById('g_loc').value;
-    const roomSel = document.getElementById('g_room');
-    roomSel.innerHTML = '<option value="">Yükleniyor...</option>'; roomSel.disabled  = true;
-    document.getElementById('g_cab').innerHTML = '<option value="">Önce oda</option>'; document.getElementById('g_cab').disabled  = true;
-
-    if (!locId) { roomSel.innerHTML = '<option value="">Önce mekan</option>'; return; }
-
-    const data = await fetch(`ajax.php?islem=get_odalar&id=${locId}`).then(r => r.json()).catch(() => []);
-    roomSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => roomSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
-    roomSel.disabled = false;
-}
-
-async function globalDolapYukle() {
-    const roomId = document.getElementById('g_room').value;
-    const cabSel = document.getElementById('g_cab');
-    cabSel.innerHTML = '<option value="">Yükleniyor...</option>'; cabSel.disabled  = true;
-
-    if (!roomId) { cabSel.innerHTML = '<option value="">Önce oda</option>'; return; }
-
-    const data = await fetch(`ajax.php?islem=get_dolaplar&id=${roomId}`).then(r => r.json()).catch(() => []);
-    cabSel.innerHTML = '<option value="">Seçiniz</option>';
-    data.forEach(d => cabSel.innerHTML += `<option value="${d.id}">${d.name}</option>`);
-    cabSel.disabled = false;
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    if (document.getElementById('g_city').value) globalMekanYukle();
-});
-</script>
+<script src="<?= varlik('assets/js/sayfalar/excel-import.js') ?>"></script>
 </body>
 </html>

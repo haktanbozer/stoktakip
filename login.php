@@ -7,43 +7,51 @@ if (isset($_SESSION['user_id'])) {
     exit;
 }
 
-// 2. "BENİ HATIRLA" ÇEREZİNİ KONTROL ET VE OTOMATİK GİRİŞ YAP
-if (!isset($_SESSION['user_id']) && isset($_COOKIE['remember_user'])) {
-    $rawToken = $_COOKIE['remember_user'];
-    $hashedToken = hash('sha256', $rawToken);
-
-    $stmtRem = $pdo->prepare("SELECT id, username, role FROM users WHERE remember_token = ?");
-    $stmtRem->execute([$hashedToken]);
-    $remUser = $stmtRem->fetch(PDO::FETCH_ASSOC);
-
-    if ($remUser) {
-        // Token rotation: Eski token'ı geçersiz kıl, yeni üret
-        $newRawToken = bin2hex(random_bytes(32));
-        $newHashedToken = hash('sha256', $newRawToken);
-        $pdo->prepare("UPDATE users SET remember_token = ? WHERE id = ?")->execute([$newHashedToken, $remUser['id']]);
-        
-        $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['SERVER_PORT'] ?? 80) == 443;
-        setcookie('remember_user', $newRawToken, time() + (30 * 24 * 3600), '/', '', $isSecure, true);
-        
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = $remUser['id'];
-        $_SESSION['username'] = $remUser['username'];
-        $_SESSION['role'] = $remUser['role'];
-
-        if (function_exists('auditLog')) {
-            auditLog('LOGIN_COOKIE', "Beni hatırla çereziyle otomatik giriş: {$remUser['username']}");
-        }
-
-        header("Location: sehir-sec.php");
-        exit;
-    } else {
-        // Geçersiz veya süresi dolmuş çerezi temizle
-        setcookie('remember_user', '', time() - 3600, '/');
-    }
+// "Beni hatırla" çerezini yazar / siler
+function hatirlaCereziYaz($deger, $bitis) {
+    global $isSecure;
+    setcookie('remember_user', $deger, [
+        'expires'  => $bitis,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => $isSecure,
+        'httponly' => true,
+        'samesite' => 'Strict'
+    ]);
 }
 
-// CSP Nonce Kontrolü
-if (!isset($cspNonce)) { $cspNonce = ''; }
+function hatirlaAnahtariOlustur($pdo, $kullaniciId) {
+    $token = bin2hex(random_bytes(32));
+    $pdo->prepare("UPDATE users SET remember_token = ?, remember_token_expires = DATE_ADD(NOW(), INTERVAL 30 DAY) WHERE id = ?")
+        ->execute([hash('sha256', $token), $kullaniciId]);
+    hatirlaCereziYaz($token, time() + 30 * 24 * 3600);
+}
+
+function oturumAc($kullanici) {
+    session_regenerate_id(true);
+    $_SESSION['user_id']   = $kullanici['id'];
+    $_SESSION['username']  = $kullanici['username'];
+    $_SESSION['role']      = $kullanici['role'];
+    $_SESSION['sifre_izi'] = sifreParmakIzi($kullanici['password']);
+}
+
+// 2. "BENİ HATIRLA" ÇEREZİNİ KONTROL ET VE OTOMATİK GİRİŞ YAP
+if (isset($_COOKIE['remember_user']) && is_string($_COOKIE['remember_user'])) {
+    $stmtRem = $pdo->prepare("SELECT id, username, role, password FROM users WHERE remember_token = ? AND remember_token_expires > NOW()");
+    $stmtRem->execute([hash('sha256', $_COOKIE['remember_user'])]);
+    $remUser = $stmtRem->fetch();
+
+    if ($remUser) {
+        // Token rotation: eski anahtar geçersiz olur, yenisi üretilir
+        hatirlaAnahtariOlustur($pdo, $remUser['id']);
+        oturumAc($remUser);
+        auditLog('LOGIN_COOKIE', "Beni hatırla çereziyle otomatik giriş: {$remUser['username']}");
+        header("Location: sehir-sec.php");
+        exit;
+    }
+    // Geçersiz veya süresi dolmuş çerezi temizle
+    hatirlaCereziYaz('', time() - 3600);
+}
 
 $error = '';
 $infoMsg = '';
@@ -54,100 +62,100 @@ if (isset($_GET['msg'])) {
         $infoMsg = "Oturumunuz başarıyla kapatıldı.";
     } elseif ($_GET['msg'] === 'deleted') {
         $error = "Hesabınız sistemde bulunamadı veya silinmiş.";
+    } elseif ($_GET['msg'] === 'sifre_degisti') {
+        $infoMsg = "Şifreniz değiştirildiği için yeniden giriş yapmanız gerekiyor.";
+    } elseif ($_GET['msg'] === 'sifre_yenilendi') {
+        $infoMsg = "Şifreniz yenilendi. Yeni şifrenizle giriş yapabilirsiniz.";
     }
 }
 
+// --- GİRİŞ DENEMESİ SINIRI ---
+// Kilit, IP + kullanıcı adı çiftine uygulanır: yabancı biri yanlış şifre deneyerek hesabın
+// asıl sahibini kilitleyemez. Tek IP'den çok sayıda farklı hesap denemesi ayrıca engellenir.
+// Tüm süreler MySQL saatiyle hesaplanır.
+const GIRIS_LIMITI    = 3;   // IP + kullanıcı adı başına
+const GIRIS_IP_LIMITI = 20;  // Tek IP'nin toplam denemesi
+const KILIT_DAKIKA    = 30;
+
+function kalanKilitDakikasi($pdo, $ip, $kullanici) {
+    $stmt = $pdo->prepare("SELECT TIMESTAMPDIFF(SECOND, NOW(), locked_until) FROM login_attempts WHERE ip_address = ? AND username = ? AND locked_until > NOW()");
+    $stmt->execute([$ip, $kullanici]);
+    $saniye = $stmt->fetchColumn();
+    if ($saniye !== false) {
+        return max(1, (int)ceil($saniye / 60));
+    }
+    $stmt = $pdo->prepare("SELECT COALESCE(SUM(attempts), 0) FROM login_attempts WHERE ip_address = ? AND last_attempt > DATE_SUB(NOW(), INTERVAL " . KILIT_DAKIKA . " MINUTE)");
+    $stmt->execute([$ip]);
+    return $stmt->fetchColumn() >= GIRIS_IP_LIMITI ? KILIT_DAKIKA : 0;
+}
+
+$kilitDakika = 0;
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfKontrol($_POST['csrf_token'] ?? '');
-    
-    $username    = trim($_POST['username'] ?? '');
-    $password    = $_POST['password'] ?? '';
+
+    $username    = is_string($_POST['username'] ?? null) ? mb_substr(trim($_POST['username']), 0, 100, 'UTF-8') : '';
+    $password    = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
     $remember_me = isset($_POST['remember_me']);
-    $ip_address  = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    $ip_address  = istemciAnahtari();
 
-    // --- RATE LIMITING (Kullanıcı Adı + IP Bazlı) ---
-    $limit = 3; 
-    $lockout_time = 30; // Dakika
+    $kilitDakika = kalanKilitDakikasi($pdo, $ip_address, $username);
 
-    $stmtCheck = $pdo->prepare("SELECT * FROM login_attempts WHERE (ip_address = ? OR username = ?) AND locked_until > NOW() ORDER BY locked_until DESC LIMIT 1");
-    $stmtCheck->execute([$ip_address, $username]);
-    $attempt = $stmtCheck->fetch();
+    if ($kilitDakika > 0) {
+        $error = "⛔ Çok fazla başarısız deneme! Girişiniz kilitlendi. {$kilitDakika} dakika bekleyin.";
+    } else {
+        // Deneme, şifre kontrolünden ÖNCE sayılır; paralel isteklerle limit aşılamaz
+        $pdo->prepare("INSERT INTO login_attempts (ip_address, username, attempts, last_attempt) VALUES (?, ?, 1, NOW())
+            ON DUPLICATE KEY UPDATE
+                attempts     = IF(locked_until IS NOT NULL OR last_attempt IS NULL OR last_attempt < DATE_SUB(NOW(), INTERVAL " . KILIT_DAKIKA . " MINUTE), 1, attempts + 1),
+                locked_until = NULL,
+                last_attempt = NOW()")->execute([$ip_address, $username]);
+        $stmt = $pdo->prepare("SELECT attempts FROM login_attempts WHERE ip_address = ? AND username = ?");
+        $stmt->execute([$ip_address, $username]);
+        $deneme = (int)$stmt->fetchColumn();
 
-    if ($attempt) {
-        $kalanDakika = ceil((strtotime($attempt['locked_until']) - time()) / 60);
-        $error = "⛔ Çok fazla başarısız deneme! Girişiniz kilitlendi. {$kalanDakika} dakika bekleyin.";
-    }
+        $user = false;
+        if ($deneme <= GIRIS_LIMITI) {
+            $stmt = $pdo->prepare("SELECT id, username, password, role FROM users WHERE username = ?");
+            $stmt->execute([$username]);
+            $user = $stmt->fetch();
+            // Kullanıcı yoksa da aynı süre harcanır; kullanıcı adları süreden anlaşılamaz
+            $hash = $user ? $user['password'] : '$2y$10$lzo0olFGunEF1i03h3jr7umxZlOm/5Eo/7m5oE8n2UcFgB8U4wf7G';
+            if (!password_verify($password, $hash)) {
+                $user = false;
+            }
+        }
 
-    if (empty($error)) {
-        $stmt = $pdo->prepare("SELECT id, username, password, role FROM users WHERE username = ?");
-        $stmt->execute([$username]);
-        $user = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if ($user && password_verify($password, $user['password'])) {
+        if ($user) {
             // --- BAŞARILI GİRİŞ ---
-            session_regenerate_id(true);
-            
-            // Başarısız deneme kayıtlarını sıfırla
-            $pdo->prepare("DELETE FROM login_attempts WHERE ip_address = ? OR username = ?")->execute([$ip_address, $username]);
+            $pdo->prepare("DELETE FROM login_attempts WHERE (ip_address = ? AND username = ?) OR last_attempt < DATE_SUB(NOW(), INTERVAL 1 DAY)")
+                ->execute([$ip_address, $username]);
 
-            $_SESSION['user_id'] = $user['id'];
-            $_SESSION['username'] = $user['username'];
-            $_SESSION['role'] = $user['role'];
-            
-            if (function_exists('auditLog')) {
-                auditLog('LOGIN', "Giriş başarılı: {$user['username']}");
+            if (password_needs_rehash($user['password'], PASSWORD_DEFAULT)) {
+                $user['password'] = password_hash($password, PASSWORD_DEFAULT);
+                $pdo->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([$user['password'], $user['id']]);
             }
 
-            // Beni Hatırla Çerezi Yaz
+            oturumAc($user);
+            auditLog('LOGIN', "Giriş başarılı: {$user['username']}");
+
             if ($remember_me) {
-                $token = bin2hex(random_bytes(32)); 
-                $hashedToken = hash('sha256', $token);
-                $expiry = time() + (30 * 24 * 60 * 60); // 30 Gün
-
-                try {
-                    $pdo->prepare("UPDATE users SET remember_token = ? WHERE id = ?")->execute([$hashedToken, $user['id']]);
-                } catch (Exception $e) {}
-
-                $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['SERVER_PORT'] ?? 80) == 443;
-                
-                setcookie(
-                    'remember_user',
-                    $token,
-                    [
-                        'expires'  => $expiry,
-                        'path'     => '/',
-                        'domain'   => '',
-                        'secure'   => $isSecure,
-                        'httponly' => true,
-                        'samesite' => 'Strict'
-                    ]
-                );
+                hatirlaAnahtariOlustur($pdo, $user['id']);
             }
 
             header("Location: sehir-sec.php");
             exit;
+        }
 
+        // --- BAŞARISIZ GİRİŞ ---
+        if ($deneme >= GIRIS_LIMITI) {
+            $pdo->prepare("UPDATE login_attempts SET locked_until = DATE_ADD(NOW(), INTERVAL " . KILIT_DAKIKA . " MINUTE) WHERE ip_address = ? AND username = ?")
+                ->execute([$ip_address, $username]);
+            $kilitDakika = KILIT_DAKIKA;
+            $error = "⛔ " . GIRIS_LIMITI . " kez hatalı giriş yapıldı! Girişiniz " . KILIT_DAKIKA . " dakika kilitlendi.";
+            sistemLogla("Brute Force Şüphesi: {$username} ({$ip_address})", 'SECURITY');
         } else {
-            // --- BAŞARISIZ GİRİŞ ---
-            $stmtCount = $pdo->prepare("SELECT MAX(attempts) as count FROM login_attempts WHERE ip_address = ? OR username = ?");
-            $stmtCount->execute([$ip_address, $username]);
-            $currentAttempts = $stmtCount->fetchColumn() ?: 0;
-            $new_count = $currentAttempts + 1;
-            
-            if ($new_count >= $limit) {
-                $locked_until = date('Y-m-d H:i:s', time() + ($lockout_time * 60));
-                $stmtInsert = $pdo->prepare("INSERT INTO login_attempts (ip_address, username, attempts, locked_until, last_attempt) VALUES (?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE attempts = ?, locked_until = ?, last_attempt = NOW()");
-                $stmtInsert->execute([$ip_address, $username, $new_count, $locked_until, $new_count, $locked_until]);
-                $error = "⛔ 3 kez hatalı giriş yapıldı! Hesabınız {$lockout_time} dakika kilitlendi.";
-                if (function_exists('sistemLogla')) {
-                    sistemLogla("Brute Force Şüphesi: {$username} ({$ip_address})", 'SECURITY');
-                }
-            } else {
-                $stmtInsert = $pdo->prepare("INSERT INTO login_attempts (ip_address, username, attempts, last_attempt) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE attempts = attempts + 1, last_attempt = NOW()");
-                $stmtInsert->execute([$ip_address, $username, 1]);
-                $kalanHak = $limit - $new_count;
-                $error = "Hatalı kullanıcı adı veya şifre! (Kalan deneme hakkı: {$kalanHak})";
-            }
+            $error = "Hatalı kullanıcı adı veya şifre! (Kalan deneme hakkı: " . (GIRIS_LIMITI - $deneme) . ")";
         }
     }
 }
@@ -163,9 +171,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192x192.png">
     <link rel="apple-touch-icon" href="icons/icon-192x192.png">
     <meta name="theme-color" content="#4f46e5">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="<?= varlik('assets/css/app.css') ?>">
     <script nonce="<?= $cspNonce ?>">
-        tailwind.config = { darkMode: 'class' };
         if (localStorage.getItem('color-theme') === 'dark' || (!('color-theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
             document.documentElement.classList.add('dark');
         } else {
@@ -199,7 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         <?php endif; ?>
 
-        <?php if(empty($attempt['locked_until']) || strtotime($attempt['locked_until']) < time()): ?>
+        <?php if($kilitDakika === 0): ?>
         <form method="POST" class="space-y-5">
             <?php echo csrfAlaniniEkle(); ?>
             <div>
@@ -215,6 +222,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <input id="remember_me" name="remember_me" type="checkbox" class="h-4 w-4 text-blue-600 dark:bg-slate-700 dark:border-slate-600 focus:ring-blue-500 border-gray-300 rounded">
                     <span class="ml-2 block text-sm text-slate-600 dark:text-slate-300">Beni Hatırla (30 Gün)</span>
                 </label>
+                <a href="sifremi-unuttum.php" class="text-sm text-blue-600 dark:text-blue-400 hover:underline">Şifremi unuttum</a>
             </div>
             <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition shadow-lg shadow-blue-500/30">
                 Giriş Yap
@@ -223,9 +231,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php else: ?>
             <div class="text-center py-4">
                 <p class="text-slate-500 dark:text-slate-400 text-sm">Giriş denemeleri geçici olarak askıya alındı.</p>
-                <button onclick="window.location.reload()" class="mt-4 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded text-sm hover:bg-slate-300 dark:hover:bg-slate-600 transition">
+                <a href="login.php" class="inline-block mt-4 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 px-4 py-2 rounded text-sm hover:bg-slate-300 dark:hover:bg-slate-600 transition">
                     Durumu Kontrol Et
-                </button>
+                </a>
             </div>
         <?php endif; ?>
     </div>

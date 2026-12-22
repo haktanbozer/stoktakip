@@ -1,6 +1,7 @@
 <?php
 require 'db.php';
 girisKontrol();
+require_once __DIR__ . '/uygulama/rapor.php';
 
 // CSP Nonce Kontrolü
 $cspNonce =$cspNonce ?? '';
@@ -26,8 +27,8 @@ if (($_SESSION['role'] ?? '') !== 'ADMIN') {
     $params[] = $_SESSION['aktif_sehir_id'];
 }
 
-$sql = "SELECT p.*, l.name as loc_name, r.name as room_name, c.name as cab_name 
-        FROM products p $joinSQL $whereSQL 
+$sql = "SELECT p.id, p.name, p.barcode, p.category, p.sub_category, p.product_type, p.quantity, p.unit, p.purchase_date, p.expiry_date, p.is_opened 
+        FROM products p $joinSQL $whereSQL AND p.quantity > 0
         ORDER BY CASE WHEN p.expiry_date IS NULL THEN 1 ELSE 0 END ASC, p.expiry_date ASC";
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -40,17 +41,10 @@ $bugun = $bugunTs;
 
 $riskStats = ['expired' => 0, 'critical' => 0, 'warning' => 0, 'safe' => 0];
 $yasStats  = ['new' => 0, 'stable' => 0, 'old' => 0];
-$catStats  = [];
-$azalanStokSayisi = 0;
+list($toplamCesit, $catStats) = kategoriDagilimi($urunler);
+$azalanStokSayisi = count(azalanStoklar($pdo));
 
 foreach ($urunler as $u) {
-    $miktar  = (float)$u['quantity'];
-    $minStok = isset($u['min_quantity']) ? (float)$u['min_quantity'] : 1.0;
-
-    if ($miktar <= $minStok) {
-        $azalanStokSayisi++;
-    }
-
     // Risk Analizi
     if (empty($u['expiry_date'])) {
         $riskStats['safe']++;
@@ -72,11 +66,6 @@ foreach ($urunler as $u) {
         elseif ($stokGun <= 90) $yasStats['stable']++;
         else $yasStats['old']++;
     }
-
-    // Kategori
-    $cat =$u['category'] ?? 'Diğer';
-    if (!isset($catStats[$cat])) $catStats[$cat] = 0;
-    $catStats[$cat]++;
 }
 
 require 'header.php';
@@ -93,7 +82,7 @@ require 'header.php';
                     Konum: <?= htmlspecialchars($_SESSION['aktif_sehir_ad'] ?? 'Tüm Lokasyonlar') ?>
                 </p>
             </div>
-            <button onclick="generatePDF()" class="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-lg transition flex items-center gap-2 shadow-lg shadow-red-500/30 font-bold text-sm">
+            <button type="button" id="btnPdf" class="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-lg transition flex items-center gap-2 shadow-lg shadow-red-500/30 font-bold text-sm">
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 PDF İndir
             </button>
@@ -138,24 +127,35 @@ require 'header.php';
                 </div>
             </div>
 
-            <!-- 3. Kategori Dağılımı -->
+            <!-- 3. Kategori ve Cins Dağılımı -->
             <div class="bg-white dark:bg-slate-800 p-6 rounded-xl shadow border border-slate-200 dark:border-slate-700 transition-colors">
-                <h3 class="font-bold text-lg text-slate-700 dark:text-white mb-4">3. Kategori Dağılımı</h3>
-                <div class="max-h-60 overflow-y-auto">
-                    <table class="w-full text-sm text-slate-600 dark:text-slate-300">
-                        <thead class="bg-slate-50 dark:bg-slate-700 text-left font-bold text-slate-500 dark:text-slate-400 sticky top-0">
-                            <tr><th class="p-2">Kategori</th><th class="p-2">Adet</th><th class="p-2">Oran</th></tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
-                            <?php foreach($catStats as $cat =>$count): ?>
-                            <tr>
-                                <td class="p-2 font-medium"><?= htmlspecialchars($cat) ?></td>
-                                <td class="p-2 font-bold"><?= $count ?></td>
-                                <td class="p-2 text-slate-400">%<?= $toplamUrun > 0 ? number_format(($count/$toplamUrun)*100, 1) : 0 ?></td>
-                            </tr>
+                <div class="flex justify-between items-start gap-3 mb-4">
+                    <div>
+                        <h3 class="font-bold text-lg text-slate-700 dark:text-white">3. Kategori ve Cins Dağılımı</h3>
+                        <p class="text-xs text-slate-400">Toplam <?= $toplamCesit ?> çeşit ürün. Kategoriye tıklayınca cinsleri açılır.</p>
+                    </div>
+                    <button type="button" id="btnTumunuAc" class="text-xs bg-slate-100 dark:bg-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-600 text-indigo-600 dark:text-indigo-400 px-3 py-1.5 rounded-lg font-semibold transition border border-slate-200 dark:border-slate-600 whitespace-nowrap">Tümünü Aç</button>
+                </div>
+                <div id="kategoriListesi" class="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700 text-sm">
+                    <?php foreach ($catStats as $cat => $k): ?>
+                    <details class="group">
+                        <summary class="flex items-center gap-2 p-2.5 cursor-pointer list-none hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                            <span class="text-slate-400 transition-transform group-open:rotate-90">›</span>
+                            <span class="font-semibold text-slate-800 dark:text-white flex-1"><?= htmlspecialchars($cat) ?></span>
+                            <span class="font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap"><?= $k['cesit'] ?> çeşit</span>
+                            <span class="text-slate-400 w-14 text-right">%<?= number_format($k['cesit'] / $toplamCesit * 100, 1) ?></span>
+                        </summary>
+                        <div class="ml-6 mb-2 pl-3 border-l-2 border-indigo-400 space-y-1">
+                            <?php foreach ($k['subs'] as $cins => $c): ?>
+                            <div class="flex justify-between gap-3 text-xs py-1 text-slate-600 dark:text-slate-300">
+                                <b><?= htmlspecialchars($cins) ?></b>
+                                <span class="text-right"><?= $c['cesit'] ?> çeşit · <b class="text-indigo-700 dark:text-indigo-300"><?= htmlspecialchars(miktarMetni($c['miktarlar'])) ?></b></span>
+                            </div>
                             <?php endforeach; ?>
-                        </tbody>
-                    </table>
+                        </div>
+                    </details>
+                    <?php endforeach; ?>
+                    <?php if (!$catStats): ?><p class="p-2 text-slate-400">Stokta ürün yok.</p><?php endif; ?>
                 </div>
             </div>
 
@@ -194,144 +194,20 @@ require 'header.php';
     </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
-
 <script nonce="<?= $cspNonce ?>">
-const stats = {
-    total: <?= (int)$toplamUrun ?>,
-    risk: <?= json_encode($riskStats) ?>,
-    age: <?= json_encode($yasStats) ?>,
-    cats: <?= json_encode($catStats) ?>,
-    products: <?= json_encode($urunler) ?>
-};
-
-function tr(str) {
-    if (!str) return "";
-    str = String(str);
-    str = str.replace(/ç/g,"c").replace(/ğ/g,"g").replace(/ı/g,"i").replace(/ö/g,"o").replace(/ş/g,"s").replace(/ü/g,"u");
-    str = str.replace(/Ç/g,"C").replace(/Ğ/g,"G").replace(/İ/g,"I").replace(/Ö/g,"O").replace(/Ş/g,"S").replace(/Ü/g,"U");
-    return str.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
-}
-
-function generatePDF() {
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF();
-    const today = new Date().toLocaleDateString('tr-TR');
-    const locationName = "<?= addslashes($_SESSION['aktif_sehir_ad'] ?? 'Tum Lokasyonlar') ?>";
-
-    doc.setFontSize(18); 
-    doc.setTextColor(41, 128, 185);
-    doc.text(tr("StokTakip - Kapsamli Envanter Raporu"), 14, 20);
-    
-    doc.setFontSize(9); 
-    doc.setTextColor(100);
-    doc.text(tr("Tarih: ") + today, 14, 27);
-    doc.text(tr("Lokasyon: ") + tr(locationName), 14, 32);
-    doc.text(tr("Toplam Urun: ") + stats.total, 14, 37);
-
-    let yPos = 46;
-
-    // --- 1. RİSK ANALİZİ GRAFİK ÇUBUĞU ---
-    doc.setFontSize(12); 
-    doc.setTextColor(0);
-    doc.text(tr("1. Son Kullanma Tarihi Risk Analizi"), 14, yPos);
-    yPos += 6;
-
-    if (stats.total > 0) {
-        const barW      = 180;
-        const expiredW  = (stats.risk.expired  / stats.total) * barW;
-        const criticalW = (stats.risk.critical / stats.total) * barW;
-        const warningW  = (stats.risk.warning  / stats.total) * barW;
-        const safeW     = (stats.risk.safe     / stats.total) * barW;
-
-        let currentX = 14;
-        const barH   = 5;
-
-        if (expiredW  > 0) { doc.setFillColor(239, 68, 68);  doc.rect(currentX, yPos, expiredW,  barH, 'F'); currentX += expiredW; }
-        if (criticalW > 0) { doc.setFillColor(249, 115, 22); doc.rect(currentX, yPos, criticalW, barH, 'F'); currentX += criticalW; }
-        if (warningW  > 0) { doc.setFillColor(250, 204, 21); doc.rect(currentX, yPos, warningW,  barH, 'F'); currentX += warningW; }
-        if (safeW     > 0) { doc.setFillColor(34, 197, 94);  doc.rect(currentX, yPos, safeW,     barH, 'F'); }
-    }
-
-    yPos += 9;
-    doc.setFontSize(8.5); 
-    doc.setTextColor(80);
-    doc.text(tr(`Gecmis: ${stats.risk.expired} | Kritik (<=7 Gun): ${stats.risk.critical} | Yaklasan (<=30 Gun): ${stats.risk.warning} | Guvenli: ${stats.risk.safe}`), 14, yPos);
-    
-    // --- 2. KATEGORİ DAĞILIMI TABLOSU ---
-    yPos += 10;
-    doc.setFontSize(12); 
-    doc.setTextColor(0);
-    doc.text(tr("2. Kategori Ozeti"), 14, yPos);
-
-    const catRows = Object.entries(stats.cats).map(([name, count]) => {
-        let percent = stats.total > 0 ? ((count / stats.total) * 100).toFixed(1) : 0;
-        return [tr(name), count, `%${percent}`];
-    });
-
-    doc.autoTable({
-        startY: yPos + 4,
-        head: [[tr('Kategori'), tr('Urun Adedi'), tr('Oran')]],
-        body: catRows,
-        theme: 'striped',
-        headStyles: { fillColor: [44, 62, 80], font: 'helvetica' },
-        styles: { fontSize: 8, font: 'helvetica' },
-        margin: { left: 14, right: 14 }
-    });
-
-    // --- 3. TÜM ÜRÜNLER LİSTESİ ---
-    let finalY = doc.lastAutoTable.finalY + 12;
-    doc.setFontSize(12);
-    doc.setTextColor(0);
-    doc.text(tr("3. Detayli Envanter Listesi"), 14, finalY);
-
-    const productRows = stats.products.map(p => {
-        let sktStr   = "-";
-        let durumStr = tr("Suresiz");
-
-        if (p.expiry_date) {
-            const skt   = new Date(p.expiry_date);
-            const bugun = new Date();
-            const fark  = Math.ceil((skt - bugun) / 86400000);
-            
-            const gun = String(skt.getDate()).padStart(2, '0');
-            const ay  = String(skt.getMonth() + 1).padStart(2, '0');
-            const yil = skt.getFullYear();
-            sktStr    = `${gun}.${ay}.${yil}`;
-            
-            if (fark < 0) {
-                durumStr = tr("GECMIS (") + Math.abs(fark) + tr(" gun)");
-            } else {
-                durumStr = fark + tr(" Gun");
-            }
-        }
-
-        let paketDurumu = (p.is_opened && p.is_opened == 1) ? tr(" [Acik]") : "";
-        let urunAdi = tr(p.name) + paketDurumu;
-
-        return [
-            urunAdi, 
-            tr(p.brand || '-'), 
-            tr(p.category), 
-            (p.quantity ?? 0) + ' ' + tr(p.unit), 
-            sktStr, 
-            durumStr
-        ];
-    });
-
-    doc.autoTable({
-        startY: finalY + 4,
-        head: [[tr('Urun'), tr('Marka'), tr('Kategori'), tr('Miktar'), tr('SKT'), tr('Durum')]],
-        body: productRows,
-        headStyles: { fillColor: [41, 128, 185], font: 'helvetica' },
-        alternateRowStyles: { fillColor: [248, 250, 252] },
-        styles: { fontSize: 7.5, font: 'helvetica' },
-        margin: { left: 14, right: 14 }
-    });
-
-    doc.save(`StokTakip_Rapor_${new Date().toISOString().slice(0,10)}.pdf`);
-}
+const SAYFA = <?= jsVeri([
+    'toplam' => (int)$toplamUrun,
+    'risk' => $riskStats,
+    'yas' => $yasStats,
+    'toplamCesit' => $toplamCesit,
+    'kategoriler' => (object)array_map(function($k) {
+        return ['cesit' => $k['cesit'], 'subs' => (object)array_map(function($c) {
+            return ['cesit' => $c['cesit'], 'kayit' => $c['kayit'], 'miktar' => miktarMetni($c['miktarlar'])];
+        }, $k['subs'])];
+    }, $catStats),
+    'konum' => $_SESSION['aktif_sehir_ad'] ?? 'Tum Lokasyonlar',
+]) ?>;
 </script>
+<script src="<?= varlik('assets/js/sayfalar/rapor.js') ?>"></script>
 </body>
 </html>

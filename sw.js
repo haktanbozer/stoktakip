@@ -1,10 +1,12 @@
-// sw.js - Stok Takip PWA Service Worker v11
-const CACHE_NAME = 'stok-takip-v11';
+// sw.js - Stok Takip PWA Service Worker v12
+const CACHE_NAME = 'stok-takip-v12';
+// Adresler bu dosyanın bulunduğu klasöre göredir; uygulama hangi klasöre kurulursa kurulsun çalışır.
+const CEVRIMDISI = new URL('offline.html', self.location).href;
 const STATIC_ASSETS = [
-    '/stok-takip/offline.html',
-    '/stok-takip/manifest.json',
-    '/stok-takip/icons/icon-192x192.png',
-    '/stok-takip/icons/icon-512x512.png'
+    'offline.html',
+    'manifest.json',
+    'icons/icon-192x192.png',
+    'icons/icon-512x512.png'
 ];
 
 self.addEventListener('install', event => {
@@ -33,7 +35,7 @@ self.addEventListener('fetch', event => {
     if (event.request.mode === 'navigate') {
         event.respondWith(
             fetch(event.request).catch(() => {
-                return caches.match('/stok-takip/offline.html');
+                return caches.match(CEVRIMDISI);
             })
         );
         return;

@@ -12,9 +12,7 @@ $stmt->execute([$_SESSION['user_id']]);
 $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$user) {
-    session_destroy();
-    header("Location: login.php?msg=deleted");
-    exit;
+    oturumuDusur('deleted');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -57,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!empty($yeni_sifre)) {
                     $hash = password_hash($yeni_sifre, PASSWORD_DEFAULT);
                     // Şifre değiştiğinde eski remember_token'ı güvenlik için sıfırla
-                    $sql = "UPDATE users SET email = ?, password = ?, remember_token = NULL WHERE id = ?";
+                    $sql = "UPDATE users SET email = ?, password = ?, remember_token = NULL, remember_token_expires = NULL WHERE id = ?";
                     $params = [$email, $hash, $_SESSION['user_id']];
                     $detay = "Kullanıcı şifresini ve profilini güncelledi.";
                 } else {
@@ -69,6 +67,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $update = $pdo->prepare($sql);
                 $update->execute($params);
                 $pdo->commit();
+                if (!empty($yeni_sifre)) {
+                    // Diğer cihazlardaki oturumlar düşer, bu oturum açık kalır
+                    $_SESSION['sifre_izi'] = sifreParmakIzi($hash);
+                }
                 
                 if (function_exists('auditLog')) {
                     auditLog('PROFİL', $detay);
@@ -147,7 +149,7 @@ require 'header.php';
                         </div>
                         
                         <div>
-                            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Yeni Şifre <span class="text-slate-400 font-normal">(Opsiyonel, min. 6 karakter)</span></label>
+                            <label class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Yeni Şifre <span class="text-slate-400 font-normal">(Opsiyonel, min. 8 karakter)</span></label>
                             <input type="password" name="new_password" minlength="6" class="w-full p-2.5 border rounded-lg dark:bg-slate-700 dark:border-slate-600 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-colors" placeholder="Değişmeyecekse boş bırakın">
                         </div>
 

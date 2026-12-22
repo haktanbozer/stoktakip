@@ -109,8 +109,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $logDetay = "Dolap eklendi: $isim ($type)";
             }
             
+            // 5. Ad Değiştirme (şehir, mekan, oda, dolap)
+            elseif ($islem === 'ad_degistir') {
+                // tablo => üst kayıt sütunu (aynı üst kayıt altında ad tekrarı engellenir)
+                $ustSutunlar = ['cities' => null, 'locations' => 'city_id', 'rooms' => 'location_id', 'cabinets' => 'room_id'];
+                $tablo = $_POST['hedef_tablo'] ?? '';
+                if (!is_string($tablo) || !array_key_exists($tablo, $ustSutunlar)) throw new Exception("Geçersiz işlem.");
+
+                $stmt = $pdo->prepare("SELECT * FROM $tablo WHERE id = ?");
+                $stmt->execute([$_POST['hedef_id'] ?? '']);
+                $kayit = $stmt->fetch();
+                if (!$kayit) throw new Exception("Kayıt bulunamadı.");
+
+                $ust = $ustSutunlar[$tablo];
+                $check = $pdo->prepare("SELECT COUNT(*) FROM $tablo WHERE name = ? AND id != ?" . ($ust ? " AND $ust = ?" : ''));
+                $check->execute($ust ? [$isim, $kayit['id'], $kayit[$ust]] : [$isim, $kayit['id']]);
+                if ($check->fetchColumn() > 0) throw new Exception("Aynı yerde '$isim' adında başka bir kayıt var.");
+
+                $pdo->prepare("UPDATE $tablo SET name = ? WHERE id = ?")->execute([$isim, $kayit['id']]);
+                if ($tablo === 'cities' && ($_SESSION['aktif_sehir_id'] ?? '') === $kayit['id']) {
+                    $_SESSION['aktif_sehir_ad'] = $isim;
+                }
+                $mesaj = "'{$kayit['name']}' adı '$isim' olarak değiştirildi.";
+                $mesajTuru = 'success';
+                $logIslem = 'GÜNCELLEME';
+                $logDetay = "Ad değiştirildi ($tablo): {$kayit['name']} -> $isim";
+            }
+
             if (function_exists('auditLog') && !empty($logDetay)) {
-                auditLog('EKLEME', $logDetay);
+                auditLog($logIslem ?? 'EKLEME', $logDetay);
             }
         }
 
@@ -123,32 +150,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (in_array($tablo, $izinliTablolar)) {
                 $stmtCheck = $pdo->prepare("SELECT name FROM $tablo WHERE id = ?");
                 $stmtCheck->execute([$silId]);
-                $itemName = $stmtCheck->fetchColumn() ?? 'Bilinmeyen Öğe';
+                $itemName = $stmtCheck->fetchColumn() ?: 'Bilinmeyen Öğe';
 
                 // Kademeli Ürün Kontrolü (Silme işlemlerinde ürün kaybını önle)
                 if ($tablo === 'cabinets') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products WHERE cabinet_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products WHERE quantity > 0 AND cabinet_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu dolap silinemez! İçinde kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir dolaba taşıyın.");
                     }
                 } elseif ($tablo === 'rooms') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id WHERE cab.room_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id WHERE p.quantity > 0 AND cab.room_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu oda silinemez! Odadaki dolaplarda kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir odaya taşıyın.");
                     }
                 } elseif ($tablo === 'locations') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id WHERE r.location_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id WHERE p.quantity > 0 AND r.location_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
                         throw new Exception("Bu mekan silinemez! Mekandaki dolaplarda kayıtlı $urunSayisi adet ürün var. Önce ürünleri başka bir mekana taşıyın.");
                     }
                 } elseif ($tablo === 'cities') {
-                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id JOIN locations l ON r.location_id = l.id WHERE l.city_id = ?");
+                    $stmtProd = $pdo->prepare("SELECT COUNT(*) FROM products p JOIN cabinets cab ON p.cabinet_id = cab.id JOIN rooms r ON cab.room_id = r.id JOIN locations l ON r.location_id = l.id WHERE p.quantity > 0 AND l.city_id = ?");
                     $stmtProd->execute([$silId]);
                     $urunSayisi = $stmtProd->fetchColumn();
                     if ($urunSayisi > 0) {
@@ -168,6 +195,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+    } catch (PDOException $e) {
+        sistemLogla("Mekan Yönetimi Hatası: " . $e->getMessage(), 'ERROR');
+        $mesaj = "İşlem sırasında bir veritabanı hatası oluştu.";
+        $mesajTuru = 'error';
     } catch (Exception $e) {
         $mesaj = $e->getMessage();
         $mesajTuru = 'error';
@@ -180,7 +211,7 @@ $mekanlar = $pdo->query("SELECT l.*, c.name as city_name FROM locations l JOIN c
 $odalar   = $pdo->query("SELECT r.*, l.name as loc_name, c.name as city_name FROM rooms r JOIN locations l ON r.location_id = l.id JOIN cities c ON l.city_id = c.id ORDER BY r.name ASC")->fetchAll(PDO::FETCH_ASSOC);
 
 $dolaplar = $pdo->query("SELECT cab.*, r.name as room_name, l.name as loc_name, c.name as city_name,
-                         (SELECT COUNT(*) FROM products WHERE cabinet_id = cab.id) as urun_sayisi
+                         (SELECT COUNT(*) FROM products WHERE quantity > 0 AND cabinet_id = cab.id) as urun_sayisi
                          FROM cabinets cab 
                          JOIN rooms r ON cab.room_id = r.id 
                          JOIN locations l ON r.location_id = l.id 
@@ -230,7 +261,8 @@ require 'header.php';
                                 <tr class="group hover:bg-white dark:hover:bg-slate-700 transition-colors">
                                     <td class="p-3 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($s['name']) ?></td>
                                     <td class="p-3 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Şehir', 'Şehri silerseniz bağlı mekanlar ve odalar etkilenecektir!')" class="inline">
+                                        <button type="button" data-ad-duzenle="Şehir" data-tablo="cities" data-id="<?= htmlspecialchars($s['id']) ?>" data-ad="<?= htmlspecialchars($s['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($s['name']) ?> adını düzenle">✏️</button>
+                                        <form method="POST" data-sil="Şehir" data-uyari="Şehri silerseniz bağlı mekanlar ve odalar etkilenecektir!" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cities">
                                             <input type="hidden" name="sil_id" value="<?= $s['id'] ?>">
@@ -275,7 +307,8 @@ require 'header.php';
                                     <td class="p-2 font-medium text-slate-700 dark:text-slate-300"><?= htmlspecialchars($m['name']) ?></td>
                                     <td class="p-2 text-xs text-blue-500 dark:text-blue-400"><?= htmlspecialchars($m['city_name']) ?></td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Mekan')" class="inline">
+                                        <button type="button" data-ad-duzenle="Mekan" data-tablo="locations" data-id="<?= htmlspecialchars($m['id']) ?>" data-ad="<?= htmlspecialchars($m['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($m['name']) ?> adını düzenle">✏️</button>
+                                        <form method="POST" data-sil="Mekan" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="locations">
                                             <input type="hidden" name="sil_id" value="<?= $m['id'] ?>">
@@ -322,7 +355,8 @@ require 'header.php';
                                         <?= htmlspecialchars($o['loc_name']) ?> <span class="text-blue-500 dark:text-blue-400">(<?= htmlspecialchars($o['city_name']) ?>)</span>
                                     </td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Oda')" class="inline">
+                                        <button type="button" data-ad-duzenle="Oda" data-tablo="rooms" data-id="<?= htmlspecialchars($o['id']) ?>" data-ad="<?= htmlspecialchars($o['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($o['name']) ?> adını düzenle">✏️</button>
+                                        <form method="POST" data-sil="Oda" class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="rooms">
                                             <input type="hidden" name="sil_id" value="<?= $o['id'] ?>">
@@ -401,7 +435,8 @@ require 'header.php';
                                         </span>
                                     </td>
                                     <td class="p-2 text-right">
-                                        <form method="POST" onsubmit="confirmDelete(event, 'Dolap', '<?= (int)$d['urun_sayisi'] > 0 ? "Dikkat: Bu dolapta {$d['urun_sayisi']} adet ürün var!" : "Bu işlem geri alınamaz!" ?>')" class="inline">
+                                        <button type="button" data-ad-duzenle="Dolap" data-tablo="cabinets" data-id="<?= htmlspecialchars($d['id']) ?>" data-ad="<?= htmlspecialchars($d['name']) ?>" class="text-blue-500 hover:text-blue-700 dark:text-blue-400 p-1" title="Adını düzenle" aria-label="<?= htmlspecialchars($d['name']) ?> adını düzenle">✏️</button>
+                                        <form method="POST" data-sil="Dolap"<?= (int)$d['urun_sayisi'] > 0 ? ' data-uyari="Dikkat: Bu dolapta ' . (int)$d['urun_sayisi'] . ' adet ürün var!"' : '' ?> class="inline">
                                             <?php echo csrfAlaniniEkle(); ?>
                                             <input type="hidden" name="tablo" value="cabinets">
                                             <input type="hidden" name="sil_id" value="<?= $d['id'] ?>">
@@ -421,33 +456,15 @@ require 'header.php';
     </div>
 </div>
 
-<!-- SweetAlert2 CDN Eklendi -->
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
-<script nonce="<?= $cspNonce ?>">
+<form method="POST" id="adFormu" class="hidden">
+    <?= csrfAlaniniEkle() ?>
+    <input type="hidden" name="islem" value="ad_degistir">
+    <input type="hidden" name="hedef_tablo">
+    <input type="hidden" name="hedef_id">
+    <input type="hidden" name="name">
+</form>
 
-
-function confirmDelete(event, itemType, warningText = 'Bu işlem geri alınamaz!') {
-    event.preventDefault();
-    const form = event.target;
-    
-    Swal.fire({
-        title: itemType + ' Silinecek!',
-        text: warningText,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#ef4444',
-        cancelButtonColor: '#64748b',
-        confirmButtonText: 'Evet, Sil',
-        cancelButtonText: 'İptal',
-        background: document.documentElement.classList.contains('dark') ? '#1e293b' : '#fff',
-        color: document.documentElement.classList.contains('dark') ? '#fff' : '#0f172a'
-    }).then((result) => {
-        if (result.isConfirmed) {
-            form.submit();
-        }
-    });
-}
-</script>
+<script src="<?= varlik('assets/js/sayfalar/mekan-yonetimi.js') ?>"></script>
 </body>
 </html>

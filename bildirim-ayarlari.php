@@ -133,7 +133,7 @@ require 'header.php';
                             <span class="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2 text-sm">
                                 📅 <span class="font-bold text-blue-600 dark:text-blue-400"><?= (int)$g ?></span> Gün Kala
                             </span>
-                            <form method="POST" onsubmit="return confirm('<?= (int)$g ?> gün kuralını silmek istediğinize emin misiniz?')">
+                            <form method="POST" data-onay="<?= (int)$g ?> gün kuralını silmek istediğinize emin misiniz?">
                                 <?php echo csrfAlaniniEkle(); ?>
                                 <input type="hidden" name="sil_gun" value="<?= (int)$g ?>">
                                 <button type="submit" class="text-red-400 hover:text-red-600 dark:hover:text-red-400 px-2.5 py-1 text-xs rounded transition opacity-80 group-hover:opacity-100 font-bold" title="Kuralı Sil">✕ Sil</button>
