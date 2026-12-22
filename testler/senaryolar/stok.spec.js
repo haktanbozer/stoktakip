@@ -70,6 +70,7 @@ test('biten ürün: listelerden kalkar, uyarısı gelir, yeniden alınca kapanı
     await p.fill('#expiry_date', '2031-02-02');
     await p.getByRole('button', { name: 'Kaydet', exact: true }).click();
     await expect(p).toHaveURL(/envanter/);
+    await p.waitForLoadState(); // bildirimler sayfa çizilirken tazelenir
     expect(await sorgu("SELECT id, quantity, cabinet_id, expiry_date FROM products WHERE name = 'Biten Şalgam'"))
         .toEqual([{ id, quantity: 3, cabinet_id: 'cab_pantry', expiry_date: '2031-02-02' }]);
     expect(await deger("SELECT COUNT(*) FROM notifications WHERE product_name = 'Şalgam'")).toBe(0);
