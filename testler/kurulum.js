@@ -19,7 +19,7 @@ module.exports = async () => {
     await db.query(`DROP DATABASE IF EXISTS \`${database}\`; CREATE DATABASE \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     await db.end();
 
-    const php = spawn('php', ['-d', 'display_errors=0', '-S', `127.0.0.1:${ayar.WEB_PORT}`, '-t', klasor], {
+    const php = spawn('php', ['-d', 'display_errors=0', '-d', 'error_reporting=-1', '-S', `127.0.0.1:${ayar.WEB_PORT}`, '-t', klasor], {
         env: { ...process.env, PHP_CLI_SERVER_WORKERS: '4' }, stdio: 'ignore', detached: true,
     });
     const kapat = () => {
@@ -27,7 +27,7 @@ module.exports = async () => {
         const log = path.join(klasor, 'logs');
         const kotu = fs.existsSync(log) ? fs.readdirSync(log).filter(f => f.startsWith('app_'))
             .flatMap(f => fs.readFileSync(path.join(log, f), 'utf8').split('\n'))
-            .filter(s => /\[(ERROR|CRITICAL|FATAL|WARNING)\]/.test(s) && !/BEKLENEN/.test(s)) : [];
+            .filter(s => /\[(ERROR|CRITICAL|FATAL|WARNING)\]|deprecated/i.test(s) && !/\/PHPMailer\//.test(s)) : [];
         fs.rmSync(klasor, { recursive: true, force: true });
         if (kotu.length) throw new Error('Uygulama logunda hata var:\n' + kotu.slice(0, 20).join('\n'));
     };

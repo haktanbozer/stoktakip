@@ -73,13 +73,17 @@ function sistemLogla($mesaj, $seviye = 'ERROR') {
 }
 
 // 3. HATA YAKALAYICILAR
+// Hatalar ekrana değil loga yazılır; sunucu ayarı açık olsa bile kullanıcı teknik ayrıntı görmez
+if (envDeger('APP_ENV') !== 'local') {
+    ini_set('display_errors', '0');
+}
 set_error_handler(function($errno, $errstr, $errfile, $errline) {
     if (!(error_reporting() & $errno)) {
         return;
     }
     $seviye = 'ERROR';
     if ($errno === E_WARNING || $errno === E_USER_WARNING) $seviye = 'WARNING';
-    if ($errno === E_NOTICE || $errno === E_USER_NOTICE) $seviye = 'INFO';
+    if (in_array($errno, [E_NOTICE, E_USER_NOTICE, E_DEPRECATED, E_USER_DEPRECATED], true)) $seviye = 'INFO';
 
     sistemLogla("$errstr | Dosya: $errfile | Satır: $errline", $seviye);
     return false;

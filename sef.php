@@ -173,7 +173,6 @@ Kurallar:
                 if (function_exists('sistemLogla')) sistemLogla("Gemini API Hatası: " . $hataDetayi, 'WARNING');
             }
         }
-        curl_close($ch);
     }
 }
 

@@ -67,7 +67,7 @@ $output = fopen('php://output', 'w');
 fprintf($output, chr(0xEF).chr(0xBB).chr(0xBF));
 
 // Sütun başlıkları (Noktalı virgül ';' Excel'de sütunları düzgün ayırır)
-fputcsv($output, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min. Miktar', 'SKT', 'Alım Tarihi', 'Dolap', 'Oda', 'Mekan'], ';');
+fputcsv($output, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min. Miktar', 'SKT', 'Alım Tarihi', 'Dolap', 'Oda', 'Mekan'], ';', '"', '\\');
 
 // CSV Formül Enjeksiyonu (CWE-1236) Koruması
 function csvTemizle($val) {
@@ -96,7 +96,7 @@ foreach ($urunler as $row) {
         csvTemizle($row['dolap']),
         csvTemizle($row['oda']),
         csvTemizle($row['mekan'])
-    ], ';');
+    ], ';', '"', '\\');
 }
 
 fclose($output);

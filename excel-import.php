@@ -19,8 +19,8 @@ if (isset($_GET['sablon_indir'])) {
     header('Content-Disposition: attachment; filename="StokTakip_Sablon.csv"');
     $out = fopen('php://output', 'w');
     fprintf($out, chr(0xEF).chr(0xBB).chr(0xBF));
-    fputcsv($out, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min Miktar', 'SKT'], ';');
-    fputcsv($out, ['8690504000000', 'Taze Kaşar', 'Sütaş Taze Kaşar 400g', 'Sütaş', 'Gıda', 'Peynir', '2', 'Paket', '1', '2027-12-31'], ';');
+    fputcsv($out, ['Barkod', 'Ürün Tipi (Cins)', 'Ürün Adı', 'Marka', 'Kategori', 'Alt Kategori', 'Miktar', 'Birim', 'Min Miktar', 'SKT'], ';', '"', '\\');
+    fputcsv($out, ['8690504000000', 'Taze Kaşar', 'Sütaş Taze Kaşar 400g', 'Sütaş', 'Gıda', 'Peynir', '2', 'Paket', '1', '2027-12-31'], ';', '"', '\\');
     fclose($out);
     exit;
 }
@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                     // Dosyayı aç ve oku
                     if (($handle = fopen($fileTmp, "r")) !== FALSE) {
                         // İlk satırı (başlıkları) atla
-                        $header = fgetcsv($handle, 65536, ";"); 
+                        $header = fgetcsv($handle, 65536, ';', '"', '\\'); 
                         
                         // BOM temizliği
                         if (isset($header[0])) {
@@ -76,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['import_excel'])) {
                         $pdo->beginTransaction();
 
                         $satirNo = 1;
-                        while (($data = fgetcsv($handle, 65536, ";")) !== FALSE) {
+                        while (($data = fgetcsv($handle, 65536, ';', '"', '\\')) !== FALSE) {
                             $satirNo++;
                             if (empty(array_filter($data))) continue; // Boş satırı atla
 

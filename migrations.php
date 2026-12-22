@@ -35,6 +35,13 @@ function sayacOnar(PDO $pdo, $tablo) {
     sistemLogla("Tablo sayacı onarıldı: $tablo", 'INFO');
 }
 
+// Tabloda verilen adda bir anahtar (index) yoksa ekler; PRIMARY için ad 'PRIMARY' verilir
+function anahtarEkle(PDO $pdo, $tablo, $ad, $tanim) {
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?");
+    $stmt->execute([$tablo, $ad]);
+    if ($stmt->fetchColumn() == 0) migrasyonDene($pdo, "ALTER TABLE `$tablo` ADD $tanim");
+}
+
 // Başarısız olursa uygulamayı durdurmayan adımlar (loglanır)
 function migrasyonDene(PDO $pdo, $sql) {
     try {
@@ -59,6 +66,10 @@ function migrasyonlariCalistir(PDO $pdo) {
         if ($surum < 6) {
             foreach (['consumption_history', 'audit_logs', 'user_city_assignments', 'login_attempts'] as $tablo) {
                 sayacOnar($pdo, $tablo);
+            }
+            // Birincil anahtarı kaybolmuş ana tablolar (bağlantıların kurulabilmesi için gereklidir)
+            foreach (['users', 'cities', 'locations', 'rooms', 'cabinets', 'categories', 'products'] as $tablo) {
+                anahtarEkle($pdo, $tablo, 'PRIMARY', 'PRIMARY KEY (`id`)');
             }
         }
 
@@ -237,6 +248,34 @@ function migrasyonlariCalistir(PDO $pdo) {
                 SELECT barcode, name, brand, category, sub_category, product_type, product_type_id, unit, min_quantity
                 FROM products WHERE barcode IS NOT NULL AND barcode != '' ORDER BY created_at DESC");
             $pdo->exec("UPDATE app_meta SET deger = '6' WHERE anahtar = 'sema_surumu'");
+        }
+
+        if ($surum < 7) {
+            anahtarEkle($pdo, 'users', 'username', 'UNIQUE KEY `username` (`username`)');
+            $pdo->exec("DELETE a FROM user_city_assignments a JOIN user_city_assignments b
+                ON a.user_id = b.user_id AND a.city_id = b.city_id AND a.id > b.id");
+            anahtarEkle($pdo, 'user_city_assignments', 'user_city_unique', 'UNIQUE KEY `user_city_unique` (`user_id`, `city_id`)');
+
+            // Dışa/içe aktarma sırasında kaybolmuş tablo bağlantılarını geri kur.
+            // (tablo, sütun, üst tablo, silme kuralı). Önce sahipsiz kalmış bildirimler temizlenir.
+            $pdo->exec("DELETE n FROM notifications n LEFT JOIN products p ON n.product_id = p.id WHERE p.id IS NULL");
+            foreach ([
+                ['rooms', 'location_id', 'locations', 'CASCADE'],
+                ['cabinets', 'room_id', 'rooms', 'CASCADE'],
+                ['products', 'cabinet_id', 'cabinets', 'CASCADE'],
+                ['products', 'added_by_user_id', 'users', 'RESTRICT'],
+                ['notifications', 'product_id', 'products', 'CASCADE'],
+                ['user_city_assignments', 'user_id', 'users', 'CASCADE'],
+                ['user_city_assignments', 'city_id', 'cities', 'CASCADE'],
+            ] as list($tablo, $sutun, $ust, $kural)) {
+                $stmt = $pdo->prepare("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? AND REFERENCED_TABLE_NAME = ?");
+                $stmt->execute([$tablo, $sutun, $ust]);
+                if ($stmt->fetchColumn() == 0) {
+                    migrasyonDene($pdo, "ALTER TABLE `$tablo` ADD CONSTRAINT `fk_{$tablo}_{$ust}` FOREIGN KEY (`$sutun`) REFERENCES `$ust` (`id`) ON DELETE $kural");
+                }
+            }
+            $pdo->exec("UPDATE app_meta SET deger = '7' WHERE anahtar = 'sema_surumu'");
         }
     } finally {
         $pdo->query("SELECT RELEASE_LOCK('stok_takip_migrasyon')")->fetchColumn();
