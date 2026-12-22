@@ -22,7 +22,7 @@ jobs:
           - { php: '7.4', db: 'mysql:5.7' }
           - { php: '8.3', db: 'mariadb:10.11' }
           - { php: '8.4', db: 'mysql:8.4' }
-          - { php: '8.5', db: 'mariadb:10.4' } # canlı sunucu
+          - { php: '8.5', db: 'mariadb:10.4' }
     name: PHP ${{ matrix.php }} / ${{ matrix.db }}
     services:
       db:
